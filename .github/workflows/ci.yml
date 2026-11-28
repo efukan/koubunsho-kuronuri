@@ -16,6 +16,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "8.0.x"
@@ -24,5 +26,13 @@ jobs:
         run: ./tools/check-forbidden.ps1
       - name: Build
         run: dotnet build Kuronuri.sln -c Release --nologo
+      - name: Verify pinned pdfium.dll
+        shell: pwsh
+        run: |
+          $f = Get-Item src/Kuronuri.App/bin/Release/pdfium.dll
+          $sha = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($f.Length -ne 7830016 -or $sha -ne "ba884cc5c6f2c3cd7c2ecca9dce36c2e341f78eb586abd691a2bbc017aa9871e") {
+            throw "pdfium.dll mismatch (size $($f.Length), sha256 $sha)"
+          }
       - name: Test
         run: dotnet test Kuronuri.sln -c Release --no-build --nologo
