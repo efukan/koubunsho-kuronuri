@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Interop;
 
 namespace Kuronuri.App.Themes
@@ -89,10 +90,24 @@ namespace Kuronuri.App.Themes
             {
                 ContextMenu.PlacementTarget = this;
                 ContextMenu.Placement = PlacementMode.Bottom;
+                BindCommandTargets(ContextMenu.Items, this);
                 ContextMenu.IsOpen = true;
+                CommandManager.InvalidateRequerySuggested();
                 return;
             }
             base.OnClick();
+        }
+
+        private static void BindCommandTargets(ItemCollection items, IInputElement target)
+        {
+            foreach (var obj in items)
+            {
+                if (obj is MenuItem mi)
+                {
+                    if (mi.Command != null && mi.CommandTarget == null) mi.CommandTarget = target;
+                    if (mi.Items.Count > 0) BindCommandTargets(mi.Items, target);
+                }
+            }
         }
     }
 
