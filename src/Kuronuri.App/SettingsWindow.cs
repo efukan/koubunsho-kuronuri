@@ -18,6 +18,7 @@ namespace Kuronuri.App
         }
 
         private readonly ObservableCollection<PresetRow> _rows;
+        private readonly DataGrid _grid;
         private readonly ComboBox _dpi, _printDpi, _style, _theme;
         private readonly TextBox _quality, _widths;
 
@@ -35,13 +36,13 @@ namespace Kuronuri.App
             Themes.ThemeManager.Attach(this);
 
             _rows = new ObservableCollection<PresetRow>(current.Reasons.Select(r => new PresetRow { Code = r.Code, Label = r.Label }));
-            var grid = new DataGrid
+            _grid = new DataGrid
             {
                 ItemsSource = _rows, AutoGenerateColumns = false, CanUserAddRows = true, CanUserDeleteRows = true,
                 HeadersVisibility = DataGridHeadersVisibility.Column, Height = 220, Margin = new Thickness(0, 4, 0, 0),
             };
-            grid.Columns.Add(new DataGridTextColumn { Header = "号番号（code）", Binding = new System.Windows.Data.Binding(nameof(PresetRow.Code)), Width = 120 });
-            grid.Columns.Add(new DataGridTextColumn { Header = "名称（label）", Binding = new System.Windows.Data.Binding(nameof(PresetRow.Label)), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
+            _grid.Columns.Add(new DataGridTextColumn { Header = "号番号（code）", Binding = new System.Windows.Data.Binding(nameof(PresetRow.Code)), Width = 120 });
+            _grid.Columns.Add(new DataGridTextColumn { Header = "名称（label）", Binding = new System.Windows.Data.Binding(nameof(PresetRow.Label)), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
 
             _dpi = Combo(AppSettings.ExportDpiChoices.Select(d => d + " dpi").ToArray(), Array.IndexOf(AppSettings.ExportDpiChoices, current.ExportDpi));
             _printDpi = Combo(AppSettings.PrintDpiChoices.Select(d => d + " dpi").ToArray(), Array.IndexOf(AppSettings.PrintDpiChoices, current.PrintDpi));
@@ -53,7 +54,7 @@ namespace Kuronuri.App
             var form = new Grid { Margin = new Thickness(0, 12, 0, 0) };
             form.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(210) });
             form.ColumnDefinitions.Add(new ColumnDefinition());
-            AddRow(form, "確定出力の解像度", _dpi);
+            AddRow(form, "開示用PDFの解像度", _dpi);
             AddRow(form, "JPEG 品質（50〜100）", _quality);
             AddRow(form, "既定のスタイル", _style);
             AddRow(form, "手書きの太さ候補（mm, カンマ区切り）", _widths);
@@ -68,7 +69,7 @@ namespace Kuronuri.App
 
             var root = new StackPanel { Margin = new Thickness(16) };
             root.Children.Add(new TextBlock { Text = "理由のプリセット（号番号は自治体の条例に合わせて編集してください）", TextWrapping = TextWrapping.Wrap });
-            root.Children.Add(grid);
+            root.Children.Add(_grid);
             root.Children.Add(form);
             root.Children.Add(new TextBlock
             {
@@ -99,14 +100,22 @@ namespace Kuronuri.App
 
         private bool Apply()
         {
+            _grid.CommitEdit(DataGridEditingUnit.Cell, true);
+            _grid.CommitEdit(DataGridEditingUnit.Row, true);
             if (!int.TryParse(_quality.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int q) || q < 50 || q > 100)
             {
                 MessageBox.Show(this, "JPEG 品質は 50〜100 の数で指定してください。", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
                 return false;
             }
-            var widths = _widths.Text.Split(new[] { ',', '、', ' ' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(x => double.TryParse(x, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : double.NaN).ToList();
-            if (widths.Count == 0 || widths.Any(w => double.IsNaN(w) || w < 0.5 || w > 50))
+            var parts = _widths.Text.Split(new[] { ',', '、', '，', ' ', '\u3000' }, StringSplitOptions.RemoveEmptyEntries);
+            var widths = new System.Collections.Generic.List<double>(parts.Length);
+            bool validWidths = parts.Length > 0;
+            foreach (var part in parts)
+            {
+                if (!Kuronuri.Core.Model.ShapeOps.TryParseBrushMm(part, out double v)) { validWidths = false; break; }
+                widths.Add(v);
+            }
+            if (!validWidths)
             {
                 MessageBox.Show(this, "手書きの太さは 0.5〜50 (mm) の数をカンマ区切りで指定してください。", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
                 return false;

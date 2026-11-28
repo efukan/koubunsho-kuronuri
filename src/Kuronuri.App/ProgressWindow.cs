@@ -13,6 +13,7 @@ namespace Kuronuri.App
         private readonly Button _cancel;
         private readonly int? _total;
         private bool _done;
+        private bool _closed;
 
         public event EventHandler? CancelRequested;
 
@@ -49,13 +50,13 @@ namespace Kuronuri.App
         public void CloseFromTask()
         {
             _done = true;
-            if (IsLoaded) Close();
+            if (!_closed && IsLoaded) Close();
         }
 
         protected override void OnContentRendered(EventArgs e)
         {
             base.OnContentRendered(e);
-            if (_done) Close();
+            if (_done && !_closed) Close();
         }
 
         protected override void OnClosing(CancelEventArgs e)
@@ -66,6 +67,12 @@ namespace Kuronuri.App
                 if (_total != null && _cancel.IsEnabled) _cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             }
             base.OnClosing(e);
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            _closed = true;
+            base.OnClosed(e);
         }
     }
 }

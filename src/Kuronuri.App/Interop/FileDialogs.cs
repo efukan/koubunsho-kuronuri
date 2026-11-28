@@ -45,8 +45,8 @@ namespace Kuronuri.App.Interop
                     var iid = typeof(IShellItem).GUID;
                     if (SHCreateItemFromParsingName(folder, IntPtr.Zero, ref iid, out var item) == 0 && item != null)
                     {
-                        dlg.SetFolder(item);
-                        Marshal.FinalReleaseComObject(item);
+                        try { dlg.SetFolder(item); }
+                        finally { Marshal.FinalReleaseComObject(item); }
                     }
                 }
                 return ShowAndGet(dlg, owner);
@@ -61,15 +61,18 @@ namespace Kuronuri.App.Interop
             if (hr == ERROR_CANCELLED_HR) return null;
             if (hr != 0) Marshal.ThrowExceptionForHR(hr);
             dlg.GetResult(out IShellItem item);
+            if (item == null) return null;
             try
             {
                 item.GetDisplayName(SIGDN_FILESYSPATH, out IntPtr p);
+                if (p == IntPtr.Zero) return null;
                 try { return Marshal.PtrToStringUni(p); }
                 finally { Marshal.FreeCoTaskMem(p); }
             }
             finally { Marshal.FinalReleaseComObject(item); }
         }
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("shell32", CharSet = CharSet.Unicode, PreserveSig = true)]
         private static extern int SHCreateItemFromParsingName(string path, IntPtr pbc, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItem item);
 

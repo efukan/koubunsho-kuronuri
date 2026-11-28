@@ -87,7 +87,7 @@ namespace Kuronuri.App
         private void ToggleExclude_Executed(object sender, ExecutedRoutedEventArgs e)
         {
             var s = _session;
-            if (s == null) return;
+            if (s == null || _busy) return;
             bool exclude = !s.Layout.IsExcluded(CurrentBase);
             if (exclude && s.Layout.IncludedCount == 1)
             {
@@ -159,15 +159,15 @@ namespace Kuronuri.App
 
         private void Thumb_DragOver(object sender, DragEventArgs e)
         {
-            e.Effects = e.Data.GetDataPresent(ThumbDragFormat) ? DragDropEffects.Move : DragDropEffects.None;
+            e.Effects = !_busy && e.Data.GetDataPresent(ThumbDragFormat) ? DragDropEffects.Move : DragDropEffects.None;
             e.Handled = true;
         }
 
         private void Thumb_Drop(object sender, DragEventArgs e)
         {
             e.Handled = true;
-            if (!e.Data.GetDataPresent(ThumbDragFormat) || _session == null) return;
-            int from = (int)e.Data.GetData(ThumbDragFormat);
+            if (_busy || !e.Data.GetDataPresent(ThumbDragFormat) || _session == null) return;
+            if (e.Data.GetData(ThumbDragFormat) is not int from) return;
             var target = ThumbUnder(e.OriginalSource as DependencyObject);
             int to = target?.Index ?? _session.Pages.Count - 1;
             MovePage(from, to);

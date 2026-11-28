@@ -77,6 +77,10 @@ namespace Kuronuri.App
 
         public string? Folder => Path.GetDirectoryName(OriginalPath ?? ReviewPath ?? "");
 
+        /// <summary>Content identity of the original PDF so it cannot be overwritten even when opened via a review PDF.</summary>
+        public Kuronuri.Core.Export.FileSignature OriginalSignature =>
+            new Kuronuri.Core.Export.FileSignature(Original.Length, Original.Sha256);
+
         /// <summary>Files that must never be the destination of any save.</summary>
         public IEnumerable<string> ProtectedFiles => new[] { OriginalPath }.Where(p => p != null).Select(p => p!);
 
@@ -141,10 +145,11 @@ namespace Kuronuri.App
                 ReviewContent? review = ReviewFile.TryLoad(file);
                 if (review != null)
                 {
-                    file.Dispose();
-                    var doc = PdfDoc.FromBytes(review.Original, clearOnDispose: true);
+                    PdfDoc? doc = null;
                     try
                     {
+                        file.Dispose();
+                        doc = PdfDoc.FromBytes(review.Original, clearOnDispose: true);
                         var pages = ReadPages(doc);
                         var s = new DocumentSession(worker, doc, SourceKind.Review, path, review.Original, review.Project.Original, pages, review.Project.Style);
                         s.Items.Reset(review.Project.Items);
@@ -153,7 +158,12 @@ namespace Kuronuri.App
                         s.Warnings = ReadWarnings(doc);
                         return s;
                     }
-                    catch { doc.Dispose(); throw; }
+                    catch
+                    {
+                        if (doc != null) doc.Dispose();
+                        else Array.Clear(review.Original, 0, review.Original.Length);
+                        throw;
+                    }
                 }
                 var pagesO = ReadPages(file);
                 string sha;
@@ -203,17 +213,26 @@ namespace Kuronuri.App
         public byte[] ReadOriginalBytes()
         {
             if (OriginalBytes != null) return OriginalBytes;
-            byte[] data;
-            using (var fs = new FileStream(OriginalPath!, FileMode.Open, FileAccess.Read, FileShare.Read))
+            byte[]? data = null;
+            bool ok = false;
+            try
             {
-                if (fs.Length != Original.Length) throw new OriginalChangedException();
-                data = new byte[fs.Length];
-                int done = 0;
-                while (done < data.Length) { int n = fs.Read(data, done, data.Length - done); if (n <= 0) break; done += n; }
-                if (done != data.Length) throw new OriginalChangedException();
+                using (var fs = new FileStream(OriginalPath!, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    if (fs.Length != Original.Length) throw new OriginalChangedException();
+                    data = new byte[fs.Length];
+                    int done = 0;
+                    while (done < data.Length) { int n = fs.Read(data, done, data.Length - done); if (n <= 0) break; done += n; }
+                    if (done != data.Length) throw new OriginalChangedException();
+                }
+                if (ReviewFile.Sha256Hex(data) != Original.Sha256) throw new OriginalChangedException();
+                ok = true;
+                return data;
             }
-            if (ReviewFile.Sha256Hex(data) != Original.Sha256) { Array.Clear(data, 0, data.Length); throw new OriginalChangedException(); }
-            return data;
+            finally
+            {
+                if (!ok && data != null) Array.Clear(data, 0, data.Length);
+            }
         }
 
         // ------------------------------------------------------------------ page text (ARCHITECTURE §11.5; memory only)
@@ -237,9 +256,11 @@ namespace Kuronuri.App
             _texts.Clear();
             var renderer = Renderer;
             Renderer = null;
+            // Mark renderer disposed synchronously first so queued renders cannot repopulate a shared cache
+            // after the caller clears it for the next document; its native buffer is still freed on the worker.
+            renderer?.Dispose();
             Worker.Run(() =>
             {
-                renderer?.Dispose();
                 Doc.Dispose();   // also zero-clears OriginalBytes when they came from a review PDF
             });
         }

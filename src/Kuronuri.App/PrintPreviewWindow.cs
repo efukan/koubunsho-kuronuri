@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Printing;
@@ -109,6 +110,8 @@ namespace Kuronuri.App
         private readonly Button _printButton;
         private readonly Button _osDialogButton;
         private readonly Button _closeButton;
+        private readonly ScrollViewer _settingsScroll;
+        private readonly Grid _toolGrid;
 
         private readonly Button _prevBtn;
         private readonly TextBox _pageBox;
@@ -426,7 +429,8 @@ namespace Kuronuri.App
             infoBox.Child = _summaryText;
             form.Children.Add(infoBox);
 
-            leftDock.Children.Add(new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            _settingsScroll = new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            leftDock.Children.Add(_settingsScroll);
             leftBorder.Child = leftDock;
             Grid.SetColumn(leftBorder, 0);
             mainGrid.Children.Add(leftBorder);
@@ -437,10 +441,10 @@ namespace Kuronuri.App
             var toolBorder = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(10, 6, 10, 6) };
             toolBorder.SetResourceReference(Border.BackgroundProperty, "Bg.Bar");
             toolBorder.SetResourceReference(Border.BorderBrushProperty, "Stroke.Divider");
-            var toolGrid = new Grid();
-            toolGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            toolGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            toolGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _toolGrid = new Grid();
+            _toolGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _toolGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            _toolGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var navPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             var subtleStyle = (Style)Application.Current.FindResource("SubtleButton");
@@ -457,7 +461,7 @@ namespace Kuronuri.App
             navPanel.Children.Add(_pageTotalText);
             navPanel.Children.Add(_nextBtn);
             Grid.SetColumn(navPanel, 0);
-            toolGrid.Children.Add(navPanel);
+            _toolGrid.Children.Add(navPanel);
 
             var zoomPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             var zoomOutBtn = new Button { Content = "－", Style = subtleStyle, ToolTip = "縮小", Width = 28 };
@@ -476,9 +480,9 @@ namespace Kuronuri.App
             zoomPanel.Children.Add(zoomInBtn);
             zoomPanel.Children.Add(_zoomText);
             Grid.SetColumn(zoomPanel, 2);
-            toolGrid.Children.Add(zoomPanel);
+            _toolGrid.Children.Add(zoomPanel);
 
-            toolBorder.Child = toolGrid;
+            toolBorder.Child = _toolGrid;
             DockPanel.SetDock(toolBorder, Dock.Top);
             rightDock.Children.Add(toolBorder);
 
@@ -594,8 +598,10 @@ namespace Kuronuri.App
         private void OnModeChanged(bool review)
         {
             if (_review == review) return;
-            int viewingBase = _selectedPages.Count > 0 && _previewPos < _selectedPages.Count
-                ? ActivePlan.Pages[_selectedPages[_previewPos]].BasePage
+            var curPlan = ActivePlan;
+            int viewingBase = _selectedPages.Count > 0 && _previewPos >= 0 && _previewPos < _selectedPages.Count &&
+                              _selectedPages[_previewPos] >= 0 && _selectedPages[_previewPos] < curPlan.Pages.Count
+                ? curPlan.Pages[_selectedPages[_previewPos]].BasePage
                 : _currentBasePage;
 
             _review = review;
@@ -712,7 +718,8 @@ namespace Kuronuri.App
                 var seen = new HashSet<string>();
                 foreach (var m in caps.PageMediaSizeCapability)
                 {
-                    if (!m.Width.HasValue || !m.Height.HasValue || m.Width.Value < 10 || m.Height.Value < 10) continue;
+                    if (!m.Width.HasValue || !m.Height.HasValue || !(m.Width.Value >= 10) || !(m.Height.Value >= 10) ||
+                        double.IsInfinity(m.Width.Value) || double.IsInfinity(m.Height.Value)) continue;
                     double shortSide = Math.Min(m.Width.Value, m.Height.Value);
                     double longSide = Math.Max(m.Width.Value, m.Height.Value);
                     string key = (m.PageMediaSizeName?.ToString() ?? "") + ":" + Math.Round(shortSide) + "x" + Math.Round(longSide);
@@ -889,17 +896,33 @@ namespace Kuronuri.App
         private Rect? QueryImageableArea(Size paper)
         {
             var opt = SelectedPrinter;
-            if (opt == null) return null;
+            if (opt == null || !(paper.Width > 0 && paper.Height > 0)) return null;
             try
             {
                 var ticket = BuildPrintTicket(opt.Queue);
                 var caps = opt.Queue.GetPrintCapabilities(ticket);
                 var area = caps?.PageImageableArea;
-                if (area == null || area.ExtentWidth <= 0 || area.ExtentHeight <= 0) return null;
-                if (area.OriginWidth <= 1 && area.OriginHeight <= 1 &&
-                    Math.Abs(area.ExtentWidth - paper.Width) <= 2 && Math.Abs(area.ExtentHeight - paper.Height) <= 2)
+                if (area == null || !(area.ExtentWidth > 0 && area.ExtentHeight > 0)) return null;
+                double ox = area.OriginWidth, oy = area.OriginHeight, ew = area.ExtentWidth, eh = area.ExtentHeight;
+                if (double.IsNaN(ox) || double.IsInfinity(ox) || double.IsNaN(oy) || double.IsInfinity(oy) ||
+                    double.IsNaN(ew) || double.IsInfinity(ew) || double.IsNaN(eh) || double.IsInfinity(eh))
                     return null;
-                return new Rect(area.OriginWidth, area.OriginHeight, area.ExtentWidth, area.ExtentHeight);
+                // Some Windows printer drivers report PageImageableArea in portrait coordinates even for landscape tickets.
+                if (Math.Abs(ew - eh) > 2 && Math.Abs(paper.Width - paper.Height) > 2 && (ew > eh) != (paper.Width > paper.Height))
+                {
+                    if (oy + eh <= paper.Width + 4 && ox + ew <= paper.Height + 4)
+                    {
+                        double tmp = ox; ox = oy; oy = tmp;
+                        tmp = ew; ew = eh; eh = tmp;
+                    }
+                }
+                if (ox < -1 || oy < -1 || ox + ew > paper.Width + 4 || oy + eh > paper.Height + 4) return null;
+                ox = Math.Max(0, ox); oy = Math.Max(0, oy);
+                ew = Math.Min(ew, paper.Width - ox); eh = Math.Min(eh, paper.Height - oy);
+                if (ew <= 0 || eh <= 0) return null;
+                if (ox <= 1 && oy <= 1 && Math.Abs(ew - paper.Width) <= 2 && Math.Abs(eh - paper.Height) <= 2)
+                    return null;
+                return new Rect(ox, oy, ew, eh);
             }
             catch { return null; }
         }
@@ -977,6 +1000,7 @@ namespace Kuronuri.App
                 }
                 else
                 {
+                    _selectedPages = Array.Empty<int>();
                     _rangeValid = false;
                     _rangeError.Text = err ?? "ページ指定が正しくありません。";
                     _rangeError.Visibility = Visibility.Visible;
@@ -991,6 +1015,15 @@ namespace Kuronuri.App
                 _previewPos = keep >= 0 ? keep : Math.Min(_previewPos, _selectedPages.Count - 1);
                 if (_previewPos < 0) _previewPos = 0;
                 RequestRenderCurrentPage();
+            }
+            else
+            {
+                _previewPos = 0;
+                _renderCts?.Cancel();
+                _renderVersion++;
+                _renderStateText.Text = "";
+                InvalidateRenderCache();
+                UpdateSheetLayout();
             }
 
             UpdateNavigationUi();
@@ -1018,9 +1051,18 @@ namespace Kuronuri.App
             UpdateSummaryAndButtons();
         }
 
+        private static string NormalizeAsciiDigits(string? text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            var chars = text!.Trim().ToCharArray();
+            for (int i = 0; i < chars.Length; i++)
+                if (chars[i] >= '\uFF10' && chars[i] <= '\uFF19') chars[i] = (char)('0' + (chars[i] - '\uFF10'));
+            return new string(chars);
+        }
+
         private void CommitCopiesBox()
         {
-            if (int.TryParse(_copiesBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int n))
+            if (int.TryParse(NormalizeAsciiDigits(_copiesBox.Text), NumberStyles.Integer, CultureInfo.InvariantCulture, out int n))
                 SetCopies(n);
             else
                 SetCopies(_copies);
@@ -1041,6 +1083,8 @@ namespace Kuronuri.App
             _printButton.IsEnabled = canRun && SelectedPrinter != null;
             _osDialogButton.IsEnabled = canRun;
             _closeButton.IsEnabled = !_printing;
+            _settingsScroll.IsEnabled = !_printing;
+            _toolGrid.IsEnabled = !_printing;
         }
 
         // ================================================================== preview navigation, zoom & rendering
@@ -1058,7 +1102,7 @@ namespace Kuronuri.App
         private void CommitPageBox()
         {
             if (_selectedPages.Count == 0) return;
-            if (int.TryParse(_pageBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int p))
+            if (int.TryParse(NormalizeAsciiDigits(_pageBox.Text), NumberStyles.Integer, CultureInfo.InvariantCulture, out int p))
                 GoToPreviewPos(p - 1);
             else
                 UpdateNavigationUi();
@@ -1089,7 +1133,7 @@ namespace Kuronuri.App
         private void UpdateSheetLayout()
         {
             Size paper = CurrentPaperSize;
-            if (_fitToWindow)
+            if (_fitToWindow && paper.Width > 0 && paper.Height > 0)
             {
                 double vw = _scroll.ViewportWidth > 40 ? _scroll.ViewportWidth - 40 : Math.Max(300, ActualWidth - 380);
                 double vh = _scroll.ViewportHeight > 40 ? _scroll.ViewportHeight - 40 : Math.Max(300, ActualHeight - 160);
@@ -1196,9 +1240,12 @@ namespace Kuronuri.App
 
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            if (Keyboard.FocusedElement is TextBox) return;
-            if (e.Key == Key.PageDown || e.Key == Key.Right) { GoToPreviewPos(_previewPos + 1); e.Handled = true; }
-            else if (e.Key == Key.PageUp || e.Key == Key.Left) { GoToPreviewPos(_previewPos - 1); e.Handled = true; }
+            if (_printing) { e.Handled = true; return; }
+            var focused = Keyboard.FocusedElement;
+            if (focused is TextBox) return;
+            bool inSelector = focused is RadioButton || focused is ComboBox || focused is ComboBoxItem || focused is CheckBox;
+            if (e.Key == Key.PageDown || (!inSelector && e.Key == Key.Right)) { GoToPreviewPos(_previewPos + 1); e.Handled = true; }
+            else if (e.Key == Key.PageUp || (!inSelector && e.Key == Key.Left)) { GoToPreviewPos(_previewPos - 1); e.Handled = true; }
             else if (e.Key == Key.OemPlus || e.Key == Key.Add) { StepZoom(1); e.Handled = true; }
             else if (e.Key == Key.OemMinus || e.Key == Key.Subtract) { StepZoom(-1); e.Handled = true; }
             else if (e.Key == Key.D0 && (Keyboard.Modifiers & ModifierKeys.Control) != 0) { _fitToWindow = true; UpdateSheetLayout(); e.Handled = true; }
@@ -1224,12 +1271,22 @@ namespace Kuronuri.App
             if (!_rangeValid || _selectedPages.Count == 0 || SelectedPrinter == null || _printing) return;
             if (!ConfirmReviewWarning()) return;
 
-            var queue = SelectedPrinter.Queue;
-            var ticket = BuildPrintTicket(queue);
-            var dlg = new PrintDialog { PrintQueue = queue, PrintTicket = ticket };
-            Size paper = dlg.PrintableAreaWidth > 1 && dlg.PrintableAreaHeight > 1
-                ? new Size(dlg.PrintableAreaWidth, dlg.PrintableAreaHeight)
-                : CurrentPaperSize;
+            PrintDialog dlg;
+            Size paper;
+            try
+            {
+                var queue = SelectedPrinter.Queue;
+                var ticket = BuildPrintTicket(queue);
+                dlg = new PrintDialog { PrintQueue = queue, PrintTicket = ticket };
+                paper = dlg.PrintableAreaWidth > 1 && dlg.PrintableAreaHeight > 1
+                    ? new Size(dlg.PrintableAreaWidth, dlg.PrintableAreaHeight)
+                    : CurrentPaperSize;
+            }
+            catch (Exception ex) when (ex is PrintSystemException || ex is InvalidOperationException)
+            {
+                MessageBox.Show(this, "プリンターの準備ができませんでした。プリンターの状態や接続を確認してください。", Title, MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
             RunPrint(dlg, paper, _copies);
         }
 
@@ -1239,21 +1296,32 @@ namespace Kuronuri.App
             if (!_rangeValid || _selectedPages.Count == 0 || _printing) return;
             if (!ConfirmReviewWarning()) return;
 
-            var dlg = new PrintDialog { UserPageRangeEnabled = false };
-            if (SelectedPrinter != null)
+            PrintDialog dlg;
+            Size paper;
+            int copies;
+            try
             {
-                try
+                dlg = new PrintDialog { UserPageRangeEnabled = false };
+                if (SelectedPrinter != null)
                 {
-                    dlg.PrintQueue = SelectedPrinter.Queue;
-                    dlg.PrintTicket = BuildPrintTicket(SelectedPrinter.Queue);
+                    try
+                    {
+                        dlg.PrintQueue = SelectedPrinter.Queue;
+                        dlg.PrintTicket = BuildPrintTicket(SelectedPrinter.Queue);
+                    }
+                    catch { }
                 }
-                catch { }
+                if (dlg.ShowDialog() != true) return;
+                paper = dlg.PrintableAreaWidth > 1 && dlg.PrintableAreaHeight > 1
+                    ? new Size(dlg.PrintableAreaWidth, dlg.PrintableAreaHeight)
+                    : CurrentPaperSize;
+                copies = dlg.PrintTicket?.CopyCount ?? _copies;
             }
-            if (dlg.ShowDialog() != true) return;
-            Size paper = dlg.PrintableAreaWidth > 1 && dlg.PrintableAreaHeight > 1
-                ? new Size(dlg.PrintableAreaWidth, dlg.PrintableAreaHeight)
-                : CurrentPaperSize;
-            int copies = dlg.PrintTicket?.CopyCount ?? _copies;
+            catch (Exception ex) when (ex is PrintSystemException || ex is InvalidOperationException)
+            {
+                MessageBox.Show(this, "印刷設定ダイアログを開けませんでした。プリンターの状態や接続を確認してください。", Title, MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
             RunPrint(dlg, paper, Math.Max(1, copies));
         }
 
@@ -1297,12 +1365,20 @@ namespace Kuronuri.App
             }
         }
 
+        protected override void OnClosing(CancelEventArgs e)
+        {
+            if (_printing) { e.Cancel = true; return; }
+            base.OnClosing(e);
+        }
+
         protected override void OnClosed(EventArgs e)
         {
             base.OnClosed(e);
             _renderCts?.Cancel();
             _renderCts?.Dispose();
             _renderCts = null;
+            _cachedBitmap = null;
+            _sheet.ClearBitmap();
             _renderer.Dispose();
             foreach (var p in _printers) { try { p.Queue.Dispose(); } catch { } }
             _printers.Clear();
@@ -1338,6 +1414,8 @@ namespace Kuronuri.App
         }
 
         private static T Frozen<T>(T f) where T : Freezable { f.Freeze(); return f; }
+
+        public void ClearBitmap() { _bitmap = null; }
 
         public void SetContent(
             OutputPlan plan,

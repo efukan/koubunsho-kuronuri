@@ -99,8 +99,8 @@ namespace Kuronuri.App
             if (_session == null) return;
             if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
             {
-                var p = e.GetPosition(source);
-                _view.ZoomAt(_view.Zoom * Math.Pow(1.2, e.Delta / 120.0), p.X, p.Y);
+                var vp = source.ToViewport(e.GetPosition(source));
+                _view.ZoomAt(_view.Zoom * Math.Pow(1.2, e.Delta / 120.0), vp.X, vp.Y);
                 return;
             }
             if ((Keyboard.Modifiers & ModifierKeys.Alt) != 0 && _tool == Tool.Freehand)
@@ -309,6 +309,7 @@ namespace Kuronuri.App
 
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (_busy) return;
             if (IsTextInput(Keyboard.FocusedElement)) return;
             var mods = Keyboard.Modifiers;
             Key key = e.Key == Key.System ? e.SystemKey : e.Key;
@@ -318,8 +319,19 @@ namespace Kuronuri.App
                 e.Handled = true;
                 return;
             }
+            if (rightCanvas.IsDragging)
+            {
+                if (mods == ModifierKeys.None && (key == Key.Escape || key == Key.Enter))
+                {
+                    rightCanvas.CancelDrag();
+                    _session?.Grouper.Close();
+                    e.Handled = true;
+                }
+                return;
+            }
             var focused = Keyboard.FocusedElement;
-            bool inSelector = focused is ComboBox || focused is ComboBoxItem || focused is ListBoxItem || focused is CheckBox;
+            bool inSelector = focused is ComboBox || focused is ComboBoxItem || focused is ListBoxItem || focused is CheckBox ||
+                              focused is RadioButton || focused is Slider || focused is TabItem;
             bool arrow = key == Key.Left || key == Key.Right || key == Key.Up || key == Key.Down;
 
             // Ctrl+A: every item on the current page (a list keeps its own Ctrl+A).
@@ -382,6 +394,11 @@ namespace Kuronuri.App
             OpenPath(path);
         }
 
+        public void OpenInitialPath(string path)
+        {
+            if (_session == null && !_busy && IsLoaded) OpenPath(path);
+        }
+
         public void OpenPath(string path)
         {
             DocumentSession? loaded = null;
@@ -408,6 +425,9 @@ namespace Kuronuri.App
 
         private void SetSession(DocumentSession s)
         {
+            CancelPrefetch();
+            leftCanvas.CancelPendingRenders();
+            rightCanvas.CancelPendingRenders();
             var old = _session;
             _session = null;
             if (old != null) { old.Items.Changed -= Items_Changed; old.SelectionChanged -= Selection_Changed; old.Undo.StateChanged -= Undo_StateChanged; old.Dispose(); }
@@ -481,13 +501,20 @@ namespace Kuronuri.App
             }
             if (thumbList.Items.Count > p) thumbList.ScrollIntoView(thumbList.Items[p]);
             // Neighbours are rendered once the user stops on a page; requests for pages already passed are dropped.
-            _prefetchCts?.Cancel();
+            CancelPrefetch();
             _prefetchCts = new CancellationTokenSource();
             var token = _prefetchCts.Token;
             Dispatcher.BeginInvoke(new Action(() => { Prefetch(p - 1, token); Prefetch(p + 1, token); }), DispatcherPriority.ApplicationIdle);
         }
 
         private CancellationTokenSource? _prefetchCts;
+        private void CancelPrefetch()
+        {
+            var prev = _prefetchCts;
+            _prefetchCts = null;
+            if (prev == null) return;
+            try { prev.Cancel(); } finally { prev.Dispose(); }
+        }
         private (int First, int Last) _pinned = (-1, -1);
 
         /// <summary>The cache keeps the visible pages and one page before and after them (ARCHITECTURE §6).</summary>
@@ -645,9 +672,9 @@ namespace Kuronuri.App
         private void HasSelection_CanExecute(object sender, CanExecuteRoutedEventArgs e) => e.CanExecute = _session?.SelectedIds.Count > 0 && !_busy;
         private void Undo_CanExecute(object sender, CanExecuteRoutedEventArgs e) => e.CanExecute = _session?.Undo.CanUndo == true && !_busy;
         private void Redo_CanExecute(object sender, CanExecuteRoutedEventArgs e) => e.CanExecute = _session?.Undo.CanRedo == true && !_busy;
-        private void Merge_CanExecute(object sender, CanExecuteRoutedEventArgs e) => e.CanExecute = _session != null && EditOps.CanMerge(_session.SelectedItems.ToList());
+        private void Merge_CanExecute(object sender, CanExecuteRoutedEventArgs e) => e.CanExecute = _session != null && !_busy && EditOps.CanMerge(_session.SelectedItems.ToList());
         private void Split_CanExecute(object sender, CanExecuteRoutedEventArgs e) =>
-            e.CanExecute = _session?.SelectedItems is { Count: 1 } sel && EditOps.CanSplit(sel[0]);
+            e.CanExecute = !_busy && _session?.SelectedItems is { Count: 1 } sel && EditOps.CanSplit(sel[0]);
 
         private void Undo_Executed(object sender, ExecutedRoutedEventArgs e) => AfterHistory(_session?.Undo.Undo(), undo: true);
         private void Redo_Executed(object sender, ExecutedRoutedEventArgs e) => AfterHistory(_session?.Undo.Redo(), undo: false);
@@ -678,7 +705,7 @@ namespace Kuronuri.App
             if (s == null) return;
             var sel = s.SelectedItems.ToList();
             if (!EditOps.CanMerge(sel)) { Notify(InfoSeverity.Info, "結合できません", "結合できるのは、同じページにある2つ以上の箇所です。Shift か Ctrl を押しながらクリックして選んでください。"); return; }
-            var cmd = EditOps.Merge(sel);
+            var cmd = EditOps.Merge(sel, s.Layout, s.Pages);
             Execute(cmd);
             s.Select(cmd.ItemsAfter.Select(i => i.Id));
         }
@@ -697,7 +724,7 @@ namespace Kuronuri.App
         private void DeleteSelection()
         {
             var s = _session;
-            if (s == null) return;
+            if (s == null || _busy) return;
             var cmd = EditOps.Delete(s.SelectedItems.ToList());
             if (cmd != null) Execute(cmd);
             s.Select(new Guid[0]);
@@ -735,7 +762,7 @@ namespace Kuronuri.App
                 dest = FileDialogs.Save(this, "確認用PDFに保存", s.Folder, ReviewFile.DefaultReviewName(s.DisplayFileName));
                 if (dest == null) return false;
             }
-            if (!SavePathGuard.IsAllowed(dest, s.ProtectedFiles)) { Error("原本のPDFには上書きできません（原本は書き換えない決まりです）。別の名前を指定してください。"); return false; }
+            if (!SavePathGuard.IsAllowed(dest, s.ProtectedFiles, s.OriginalSignature)) { Error("原本のPDFには上書きできません（原本は書き換えない決まりです）。別の名前を指定してください。"); return false; }
             if (s.Original.Length > DocumentSession.LargeOriginalBytes &&
                 !Confirm("原本が 300MB を超えています。確認用PDFは原本を丸ごと含むため、サイズが約2倍になり、保存中に多くのメモリを使います。続けますか？"))
                 return false;
@@ -776,6 +803,11 @@ namespace Kuronuri.App
             if (s == null || _busy) return;
             rightCanvas.CancelDrag();
             CommitFreeText();
+            if (s.Layout.IncludedCount == 0)
+            {
+                Notify(InfoSeverity.Warning, "開示用PDFを作成できません", "すべてのページが「開示用PDFから除く」に設定されています。少なくとも1ページを含めてください。");
+                return;
+            }
             int unset = s.Items.Items.Count(i => i.Reason == null);
             if (s.Items.Count == 0 && !Confirm("黒塗り箇所が1つもありません。\nこのまま開示用PDFを作成しますか？（全ページがそのまま画像になります）")) return;
             if (unset > 0 && !Confirm("理由が設定されていない箇所が " + unset + " 件あります。\nこのまま開示用PDFを作成しますか？\n\n（「キャンセル」して F8 キーで未設定の箇所を順に確認できます）")) return;
@@ -783,18 +815,19 @@ namespace Kuronuri.App
             if (excluded > 0 && !Confirm(excluded + " ページを開示用PDFから除いて作成します（全 " + s.Pages.Count + " ページ中 " + s.Layout.IncludedCount + " ページを出力）。\nよろしいですか？")) return;
             string? dest = FileDialogs.Save(this, "開示用PDFを作成", s.Folder, ReviewFile.DefaultFinalName(s.DisplayFileName));
             if (dest == null) return;
-            if (!SavePathGuard.IsAllowed(dest, s.ProtectedFilesForFinal)) { Error("原本のPDFや、開いている確認用PDFには上書きできません。別の名前を指定してください。"); return; }
+            if (!SavePathGuard.IsAllowed(dest, s.ProtectedFilesForFinal, s.OriginalSignature)) { Error("原本のPDFや、開いている確認用PDFには上書きできません。別の名前を指定してください。"); return; }
 
             var items = s.Items.Items.ToList();
             var plan = OutputPlan.Build(s.Pages, items, s.Layout, includeExcluded: false);   // order / rotation / exclusion (ARCHITECTURE §4.4)
             var style = s.Style;
             var opt = new FinalExportOptions { Dpi = _settings.ExportDpi, JpegQuality = _settings.JpegQuality };
+            var origSig = s.OriginalSignature;
             FinalOutputResult res;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 res = RunWithProgress("開示用PDFを作成しています…", plan.Pages.Count, (token, progress) => _worker.Run(() =>
-                    FinalOutput.Write(s.Doc, plan, style, dest, s.ProtectedFilesForFinal, opt, (d, n) => progress.Report(d), token), token));
+                    FinalOutput.Write(s.Doc, plan, style, dest, s.ProtectedFilesForFinal, opt, (d, n) => progress.Report(d), token, origSig), token));
             }
             catch (OperationCanceledException) { Notify(InfoSeverity.Info, "開示用PDFの作成を中止しました", "ファイルは作成されていません。"); return; }
             catch (OutputVerificationException) { Error("開示用PDFの検証に合格しなかったため、作成したファイルを削除しました。\n（黒塗りが正しく焼き込まれていないか、想定外のデータが含まれていました）\n\nもう一度作成してください。同じ結果になる場合は原本のPDFを作り直してください。"); return; }
@@ -810,11 +843,11 @@ namespace Kuronuri.App
             {
                 severity = InfoSeverity.Warning;
                 msg += "\n大きすぎるページは解像度を下げて作成しました: " +
-                       string.Join(", ", res.ReducedPages.Take(10).Select(i => (s.ViewOf(res.ReducedBasePages[res.ReducedPages.IndexOf(i)]) + 1) + "ページ（約" + Math.Round(res.Pages[i].EffectiveDpi) + "dpi）")) +
+                       string.Join(", ", res.ReducedPages.Take(10).Select((pageIdx, k) => (s.ViewOf(res.ReducedBasePages[k]) + 1) + "ページ（約" + Math.Round(res.Pages[pageIdx].EffectiveDpi) + "dpi）")) +
                        (res.ReducedPages.Count > 10 ? " ほか" : "");
             }
             string created = dest;
-            Notify(severity, "開示用PDFを作成しました: " + Path.GetFileName(created), msg, "開いて確認", () => { if (ConfirmDiscard()) OpenPath(created); });
+            Notify(severity, "開示用PDFを作成しました: " + Path.GetFileName(created), msg, "開いて確認", () => { if (!_busy && ConfirmDiscard()) OpenPath(created); });
         }
 
         private static string FormatBytes(long b) => b >= 1 << 20 ? (b / 1048576.0).ToString("0.0") + " MB" : Math.Max(1, b / 1024) + " KB";
@@ -866,6 +899,7 @@ namespace Kuronuri.App
 
         private void Settings_Executed(object sender, ExecutedRoutedEventArgs e)
         {
+            if (_busy) return;
             var win = new SettingsWindow(_settings.Clone()) { Owner = this };
             if (win.ShowDialog() != true) return;
             var layout = _settings.Window;
@@ -883,8 +917,9 @@ namespace Kuronuri.App
         private bool ConfirmDiscard()
         {
             var s = _session;
-            if (s == null || !s.IsModified) return true;
+            if (s == null) return true;
             CommitFreeText();
+            if (!s.IsModified) return true;
             var r = MessageBox.Show(this, "変更が保存されていません。確認用PDFに保存しますか？\n\n「いいえ」を選ぶと、保存していない変更は失われます。", AppTitle, MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
             if (r == MessageBoxResult.Cancel) return false;
             if (r == MessageBoxResult.No) return true;
@@ -896,9 +931,14 @@ namespace Kuronuri.App
             if (_busy) { e.Cancel = true; return; }
             if (!ConfirmDiscard()) { e.Cancel = true; return; }
             SaveWindowLayout();
+            CancelPrefetch();
+            leftCanvas.CancelPendingRenders();
+            rightCanvas.CancelPendingRenders();
             var s = _session;
             _session = null;
             s?.Dispose();
+            _pageCache.Clear();
+            _thumbCache.Clear();
         }
 
         // ================================================================== status
@@ -913,6 +953,7 @@ namespace Kuronuri.App
                 pageCountText.Text = "/ -";
                 if (!zoomBox.IsKeyboardFocusWithin) zoomBox.Text = "";
                 stItems.Text = "箇所 0"; stUnset.Text = "理由未設定 0";
+                stUnset.SetResourceReference(TextBlock.ForegroundProperty, "Text.Primary");
                 stState.Text = "ファイルが開かれていません";
                 Title = AppInfo.NameWithVersion;
                 return;
@@ -923,7 +964,7 @@ namespace Kuronuri.App
             stItems.Text = "箇所 " + s.Items.Count;
             int unset = s.Items.Items.Count(i => i.Reason == null);
             stUnset.Text = "理由未設定 " + unset;
-            stUnset.Foreground = unset > 0 ? Brushes.DarkOrange : Brushes.Black;
+            stUnset.SetResourceReference(TextBlock.ForegroundProperty, unset > 0 ? "Text.Warn" : "Text.Primary");
             stState.Text = s.ReviewPath != null
                 ? "確認用PDF" + (s.IsModified ? "・変更あり（未保存）" : "・保存済み")
                 : "原本" + (s.IsModified ? "・変更あり（未保存）" : "・変更なし");
@@ -940,18 +981,22 @@ namespace Kuronuri.App
         {
             _busy = true;
             CommandManager.InvalidateRequerySuggested();
-            var win = new ProgressWindow(title, total) { Owner = this };
-            using var cts = new CancellationTokenSource();
-            win.CancelRequested += (s, e) => cts.Cancel();
-            var progress = new Progress<int>(win.SetProgress);
-            Task<T> task;
-            try { task = start(cts.Token, progress); }
-            catch { _busy = false; throw; }
-            task.ContinueWith(_ => win.CloseFromTask(), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
-            if (!task.IsCompleted) win.ShowDialog();
-            _busy = false;
-            CommandManager.InvalidateRequerySuggested();
-            return task.GetAwaiter().GetResult();
+            try
+            {
+                var win = new ProgressWindow(title, total) { Owner = this };
+                using var cts = new CancellationTokenSource();
+                win.CancelRequested += (s, e) => cts.Cancel();
+                var progress = new Progress<int>(win.SetProgress);
+                Task<T> task = start(cts.Token, progress);
+                task.ContinueWith(_ => win.CloseFromTask(), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
+                if (!task.IsCompleted) win.ShowDialog();
+                return task.GetAwaiter().GetResult();
+            }
+            finally
+            {
+                _busy = false;
+                CommandManager.InvalidateRequerySuggested();
+            }
         }
 
         private void Error(string msg) => MessageBox.Show(this, msg, AppTitle, MessageBoxButton.OK, MessageBoxImage.Error);

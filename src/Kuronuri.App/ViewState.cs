@@ -136,7 +136,8 @@ namespace Kuronuri.App
         /// </summary>
         public void Relayout(Func<int, (double W, double H)> pageSize, int index)
         {
-            double offPt = PageCount > 0 ? (_scrollY - Top(_pageIndex)) / DipPerPt : 0;
+            if (PageCount == 0) return;
+            double offPt = (_scrollY - Top(_pageIndex)) / DipPerPt;
             SetSizes(PageCount, pageSize);
             _pageIndex = Math.Max(0, Math.Min(PageCount - 1, index));
             ApplyFit();
@@ -265,7 +266,9 @@ namespace Kuronuri.App
         private void KeepCurrentPage(Action change)
         {
             double offPt = PageCount > 0 ? (_scrollY - Top(_pageIndex)) / DipPerPt : 0;
-            double fx = DocW > 0 ? (_scrollX + ViewportW / 2) / DocW : 0.5;
+            // Only preserve relative horizontal scroll when the document actually overflows horizontally;
+            // otherwise the document is centred and must stay centred (fx = 0.5) when widened / fit-to-width.
+            double fx = DocW > ViewportW ? (_scrollX + ViewportW / 2) / DocW : 0.5;
             change();
             if (PageCount > 0)
             {
@@ -282,10 +285,10 @@ namespace Kuronuri.App
         /// </summary>
         private int PageFromScroll()
         {
-            if (PageCount == 0 || !_continuous) return _pageIndex;
+            if (PageCount == 0 || !_continuous || MaxScrollY <= 0.5) return _pageIndex;
             var (first, last) = VisiblePages();
-            if (MaxScrollY > 0.5 && _scrollY <= 0.5) return first;
-            if (MaxScrollY > 0.5 && _scrollY >= MaxScrollY - 0.5) return last;
+            if (_scrollY <= 0.5) return first;
+            if (_scrollY >= MaxScrollY - 0.5) return last;
             return PageAt(ViewportH / 2);
         }
 
@@ -298,7 +301,7 @@ namespace Kuronuri.App
 
         private void ApplyFit()
         {
-            if (PageCount == 0) return;
+            if (PageCount == 0 || PageWidthPt <= 0 || PageHeightPt <= 0) return;
             const double margin = 16;
             double w = Math.Max(50, ViewportW - margin), h = Math.Max(50, ViewportH - margin);
             double k = 96.0 / 72.0;

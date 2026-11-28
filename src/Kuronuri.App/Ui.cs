@@ -121,8 +121,11 @@ namespace Kuronuri.App
         {
             Index = index; BasePage = basePage; Rotation = rotation; Excluded = excluded; _baseW = baseW; _baseH = baseH; _svc = svc; _scale = dpiScale;
             var (wPt, hPt) = Kuronuri.Core.Geometry.CoordMap.ViewSize(rotation, baseW, baseH);
-            HeightDip = Math.Round(WidthDip * hPt / wPt);
-            int wpx = Math.Max(1, (int)Math.Round(WidthDip * dpiScale)), hpx = Math.Max(1, (int)Math.Round(HeightDip * dpiScale));
+            double rawH = wPt > 0 && hPt > 0 ? Math.Round(WidthDip * hPt / wPt) : WidthDip;
+            // Clamp extreme aspect ratios (e.g. 30x40000 pt banners) so a single thumbnail never explodes memory.
+            HeightDip = double.IsNaN(rawH) || double.IsInfinity(rawH) ? WidthDip : Math.Max(20, Math.Min(480, rawH));
+            double safeScale = double.IsNaN(dpiScale) || double.IsInfinity(dpiScale) ? 1.0 : Math.Max(1.0, Math.Min(8.0, dpiScale));
+            int wpx = Math.Max(1, (int)Math.Round(WidthDip * safeScale)), hpx = Math.Max(1, (int)Math.Round(HeightDip * safeScale));
             Key = RenderKey.Full(basePage, wpx, hpx, rotation);
         }
 
@@ -197,6 +200,7 @@ namespace Kuronuri.App
                     var sc = System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext();
                     svc.RenderAsync(Key, CancellationToken.None, thumbnail: true).ContinueWith(t =>
                     {
+                        var _ = t.Exception;
                         _requested = false;
                         if (t.Status == System.Threading.Tasks.TaskStatus.RanToCompletion) PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Image)));
                     }, sc);

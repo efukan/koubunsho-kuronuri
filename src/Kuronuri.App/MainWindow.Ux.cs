@@ -115,6 +115,7 @@ namespace Kuronuri.App
 
         private void StyleMenu_Click(object sender, RoutedEventArgs e)
         {
+            if (_session == null || _busy) return;
             styleBlack.IsChecked = ReferenceEquals(sender, styleBlack);
             styleWhite.IsChecked = ReferenceEquals(sender, styleWhite);
             Style_Checked(sender, e);
@@ -238,8 +239,19 @@ namespace Kuronuri.App
             text = text.Trim();
             if (text == "幅に合わせる") _view.SetFit(FitMode.Width);
             else if (text == "全体") _view.SetFit(FitMode.Page);
-            else if (double.TryParse(text.TrimEnd('%', '％', ' '), NumberStyles.Float, CultureInfo.InvariantCulture, out double pct) && pct > 0)
-                _view.SetZoom(pct / 100);
+            else
+            {
+                string num = text.TrimEnd('%', '％', ' ');
+                var chars = num.ToCharArray();
+                for (int i = 0; i < chars.Length; i++)
+                {
+                    if (chars[i] >= '\uFF10' && chars[i] <= '\uFF19') chars[i] = (char)('0' + (chars[i] - '\uFF10'));
+                    else if (chars[i] == '．') chars[i] = '.';
+                }
+                if (double.TryParse(new string(chars), NumberStyles.Float, CultureInfo.InvariantCulture, out double pct) &&
+                    pct > 0 && !double.IsNaN(pct) && !double.IsInfinity(pct))
+                    _view.SetZoom(pct / 100);
+            }
             Dispatcher.BeginInvoke(new Action(UpdateStatus), DispatcherPriority.Background);
         }
 
@@ -287,7 +299,7 @@ namespace Kuronuri.App
         private ContextMenu? BuildItemMenu()
         {
             var s = _session;
-            if (s == null || s.SelectedIds.Count == 0) return null;
+            if (s == null || _busy || s.SelectedIds.Count == 0) return null;
             var sel = s.SelectedItems.ToList();
             var menu = new ContextMenu();
             var reason = new MenuItem { Header = "理由（" + sel.Count + " 件）" };
@@ -322,7 +334,7 @@ namespace Kuronuri.App
         private void ApplyPreset(ReasonPreset? preset)
         {
             var s = _session;
-            if (s == null) return;
+            if (s == null || _busy) return;
             var parts = new List<EditCommand>();
             foreach (var item in s.SelectedItems)
             {
@@ -356,7 +368,7 @@ namespace Kuronuri.App
             if (path == null || _busy) return;
             Activate();
             // Let the drop operation finish before showing any dialog.
-            Dispatcher.BeginInvoke(new Action(() => { if (ConfirmDiscard()) OpenPath(path); }), DispatcherPriority.Background);
+            Dispatcher.BeginInvoke(new Action(() => { if (!_busy && ConfirmDiscard()) OpenPath(path); }), DispatcherPriority.Background);
         }
 
         // ================================================================== thumbnails
@@ -424,6 +436,7 @@ namespace Kuronuri.App
                 catch (ArgumentException) { searchStatus.Text = "正規表現の書き方に誤りがあります。"; return; }
             }
             int pages = s.Pages.Count;
+            var viewOrder = s.Layout.Order.ToArray();
             (List<TextHit> Hits, int TextChars) result;
             try
             {
@@ -431,13 +444,13 @@ namespace Kuronuri.App
                 {
                     var hits = new List<TextHit>();
                     int chars = 0;
-                    for (int p = 0; p < pages; p++)
+                    for (int v = 0; v < viewOrder.Length; v++)
                     {
                         token.ThrowIfCancellationRequested();
-                        var t = s.ReadText(p);
+                        var t = s.ReadText(viewOrder[v]);
                         chars += t.Count;
                         hits.AddRange(TextSearch.Find(t, pattern, opt));
-                        progress.Report(p + 1);
+                        progress.Report(v + 1);
                     }
                     return (hits, chars);
                 }, token));
@@ -477,7 +490,7 @@ namespace Kuronuri.App
 
         private void SearchList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (searchList.SelectedItem is not SearchHitVM row) return;
+            if (searchList.SelectedItem is not SearchHitVM row || row.Hit.Rects.Count == 0) return;
             _searchHighlight = row.Hit.Rects;
             _searchHighlightPage = row.Hit.Page;
             var b = ShapeOps.Box(new RedactionItem(Guid.Empty, row.Hit.Page, row.Hit.Rects.Cast<Shape>().ToList(), null));
@@ -488,7 +501,7 @@ namespace Kuronuri.App
         private void SearchApply_Click(object sender, RoutedEventArgs e)
         {
             var s = _session;
-            if (s == null) return;
+            if (s == null || _busy) return;
             var chosen = _searchRows.Where(r => r.Selected).ToList();
             if (chosen.Count == 0) { searchStatus.Text = "黒塗りにするヒットを選んでください。"; return; }
             var newItems = chosen.Select(r => TextSearch.ToItem(r.Hit, _currentReason)).ToList();

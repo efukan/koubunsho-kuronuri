@@ -31,6 +31,7 @@ namespace Kuronuri.App.Themes
             Changed?.Invoke(null, EventArgs.Empty);
         }
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("dwmapi", PreserveSig = true)]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 

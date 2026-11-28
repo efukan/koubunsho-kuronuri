@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
@@ -11,7 +12,7 @@ namespace Kuronuri.App
     public partial class App : Application
     {
         private PdfiumWorker? _worker;
-        private bool _failing;
+        private int _failing;
 
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -22,7 +23,7 @@ namespace Kuronuri.App
             TaskScheduler.UnobservedTaskException += (s, a) => a.SetObserved();   // stale render requests etc.
 
             try { _worker = new PdfiumWorker(); }
-            catch (InvalidOperationException)
+            catch (Exception ex) when (ex is InvalidOperationException || ex is DllNotFoundException || ex is BadImageFormatException)
             {
                 MessageBox.Show("pdfium.dll を読み込めませんでした。\nKuronuri.exe と同じフォルダに pdfium.dll があるか確認してください。",
                     "公文書くろぬり", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -36,13 +37,12 @@ namespace Kuronuri.App
             var win = new MainWindow(_worker, settings, settingsPath);
             MainWindow = win;
             win.Show();
-            if (e.Args.Length > 0 && File.Exists(e.Args[0])) win.Dispatcher.BeginInvoke(new Action(() => win.OpenPath(e.Args[0])), DispatcherPriority.ApplicationIdle);
+            if (e.Args.Length > 0 && File.Exists(e.Args[0])) win.Dispatcher.BeginInvoke(new Action(() => win.OpenInitialPath(e.Args[0])), DispatcherPriority.ApplicationIdle);
         }
 
         private void Fail(Exception? ex)
         {
-            if (_failing) return;
-            _failing = true;
+            if (Interlocked.Exchange(ref _failing, 1) != 0) return;
             string kind = ex?.GetType().Name ?? "Unknown";
             try
             {

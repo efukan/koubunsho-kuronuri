@@ -24,7 +24,8 @@ namespace Kuronuri.App
 
         private static Cursor Get(bool closed, double dpiScale)
         {
-            int size = Math.Max(32, (int)Math.Round(32 * dpiScale));
+            double clamped = double.IsNaN(dpiScale) || double.IsInfinity(dpiScale) ? 1.0 : Math.Max(1.0, Math.Min(8.0, dpiScale));
+            int size = Math.Max(32, (int)Math.Round(32 * clamped));
             if (Cache.TryGetValue((closed, size), out var c)) return c;
             try { c = Create(closed, size); }
             catch (Exception ex) when (ex is ExternalException || ex is InvalidOperationException || ex is ArgumentException) { c = closed ? Cursors.SizeAll : Cursors.Hand; }
@@ -65,15 +66,18 @@ namespace Kuronuri.App
             var pixels = new byte[size * size * 4];
             bgra.CopyPixels(pixels, size * 4, 0);
 
-            IntPtr color = CreateBitmap(size, size, 1, 32, pixels);
-            IntPtr mask = CreateBitmap(size, size, 1, 1, new byte[(size + 15) / 16 * 2 * size]);
+            IntPtr color = IntPtr.Zero, mask = IntPtr.Zero;
             try
             {
+                color = CreateBitmap(size, size, 1, 32, pixels);
+                mask = CreateBitmap(size, size, 1, 1, new byte[(size + 15) / 16 * 2 * size]);
                 if (color == IntPtr.Zero || mask == IntPtr.Zero) throw new InvalidOperationException("CreateBitmap failed");
                 var info = new IconInfo { fIcon = false, xHotspot = (int)Math.Round(16 * k), yHotspot = (int)Math.Round(15 * k), hbmMask = mask, hbmColor = color };
                 IntPtr h = CreateIconIndirect(ref info);
                 if (h == IntPtr.Zero) throw new InvalidOperationException("CreateIconIndirect failed");
-                return CursorInteropHelper.Create(new CursorHandle(h));
+                var handle = new CursorHandle(h);
+                try { return CursorInteropHelper.Create(handle); }
+                catch { handle.Dispose(); throw; }
             }
             finally
             {
@@ -85,7 +89,7 @@ namespace Kuronuri.App
         private sealed class CursorHandle : SafeHandleZeroOrMinusOneIsInvalid
         {
             public CursorHandle(IntPtr h) : base(true) { SetHandle(h); }
-            protected override bool ReleaseHandle() => DestroyIcon(handle);
+            protected override bool ReleaseHandle() => DestroyCursor(handle);
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -98,9 +102,13 @@ namespace Kuronuri.App
             public IntPtr hbmColor;
         }
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("user32", SetLastError = true)] private static extern IntPtr CreateIconIndirect(ref IconInfo info);
-        [DllImport("user32", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool DestroyIcon(IntPtr hIcon);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport("user32", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool DestroyCursor(IntPtr hCursor);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("gdi32")] private static extern IntPtr CreateBitmap(int width, int height, uint planes, uint bitsPerPel, byte[] bits);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("gdi32")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool DeleteObject(IntPtr obj);
     }
 }

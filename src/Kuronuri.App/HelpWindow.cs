@@ -47,6 +47,7 @@ namespace Kuronuri.App
         /// <summary>Adds the version under the first heading, as in the bundled 利用の手引き.txt (ARCHITECTURE §11.8).</summary>
         internal static string WithVersion(string markdown)
         {
+            markdown ??= "";
             string line = "対象の版: " + AppInfo.Version + (AppInfo.IsPreview ? "（プレビュー）" : "");
             int end = markdown.StartsWith("# ", StringComparison.Ordinal) ? markdown.IndexOf('\n') : -1;
             return end < 0 ? line + "\n\n" + markdown : markdown.Substring(0, end + 1) + "\n" + line + "\n" + markdown.Substring(end + 1);
@@ -70,7 +71,7 @@ namespace Kuronuri.App
         public static FlowDocument Build(string markdown)
         {
             var doc = new FlowDocument();
-            var lines = markdown.Replace("\r\n", "\n").Split('\n');
+            var lines = (markdown ?? "").Replace("\r\n", "\n").Split('\n');
             int i = 0;
             while (i < lines.Length)
             {

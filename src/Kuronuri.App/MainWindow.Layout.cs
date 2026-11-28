@@ -103,7 +103,8 @@ namespace Kuronuri.App
             if (leftHost == null || !IsLoaded) return;
             bool want = twoPane.IsChecked == true;
             double space = PaneSpace();
-            double need = 2 * MinPaneWidth + splitPanes.Width;
+            double gap = double.IsNaN(splitPanes.Width) ? 4 : splitPanes.Width;
+            double need = 2 * MinPaneWidth + gap;
             if (!want) _autoOnePane = false;
             else if (_autoOnePane) { if (space >= need + PaneHysteresis) _autoOnePane = false; }
             else if (space < need) _autoOnePane = true;
@@ -126,7 +127,7 @@ namespace Kuronuri.App
                 colRight.Width = new GridLength(1, GridUnitType.Star);
                 colRight.MinWidth = 200;
             }
-            colGap.Width = two ? new GridLength(splitPanes.Width) : new GridLength(0);
+            colGap.Width = two ? new GridLength(gap) : new GridLength(0);
             splitPanes.Visibility = leftHost.Visibility = two ? Visibility.Visible : Visibility.Collapsed;
         }
 
@@ -180,7 +181,7 @@ namespace Kuronuri.App
 
         private static void FitColumn(ListView list, GridViewColumn fill, double min)
         {
-            if (list.View is not GridView g) return;
+            if (list.ActualWidth <= 0 || list.View is not GridView g) return;
             double others = 0;
             foreach (var c in g.Columns) if (c != fill) others += c.ActualWidth;
             double w = list.ActualWidth - others - SystemParameters.VerticalScrollBarWidth - 8;

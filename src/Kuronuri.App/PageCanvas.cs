@@ -125,6 +125,16 @@ namespace Kuronuri.App
             return (Math.Round(ox * s) / s, Math.Round(oy * s) / s, k);
         }
 
+        /// <summary>A point in this pane translated into the viewport coordinates of the editing pane.</summary>
+        public Point ToViewport(Point panePoint)
+        {
+            var v = Host!.View;
+            double f = PaneScale();
+            return new Point(
+                panePoint.X / f - (ActualWidth / f - v.ViewportW) / 2,
+                panePoint.Y / f - (ActualHeight / f - v.ViewportH) / 2);
+        }
+
         /// <summary>A height of this pane in the viewport coordinates of the editing pane.</summary>
         private double ToViewportY(double paneY)
         {
@@ -197,9 +207,23 @@ namespace Kuronuri.App
             _inflight[key] = cts;
             svc.RenderAsync(key, cts.Token).ContinueWith(t =>
             {
+                var _ = t.Exception;
                 if (_inflight.TryGetValue(key, out var c) && ReferenceEquals(c, cts)) _inflight.Remove(key);
+                cts.Dispose();
                 if (t.Status == TaskStatus.RanToCompletion) InvalidateVisual();
             }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        /// <summary>Cancels all pending render requests (called when switching or closing a document).</summary>
+        public void CancelPendingRenders()
+        {
+            _regionTimer.Stop();
+            _lastRegions.Clear();
+            _wantRegions.Clear();
+            _wanted.Clear();
+            _hoverItem = null; _hoverShape = -1;
+            _brushHoverPage = -1; _brushHoverPt = null;
+            foreach (var kv in _inflight.ToList()) { kv.Value.Cancel(); _inflight.Remove(kv.Key); }
         }
 
         /// <summary>After drawing: start the visible regions once scrolling stops, and drop requests that are no longer needed.</summary>
@@ -252,7 +276,8 @@ namespace Kuronuri.App
             int x0 = (int)Math.Floor((vis.X - pageRect.X) * scale) - grid, y0 = (int)Math.Floor((vis.Y - pageRect.Y) * scale) - grid;
             int x1 = (int)Math.Ceiling((vis.Right - pageRect.X) * scale) + grid, y1 = (int)Math.Ceiling((vis.Bottom - pageRect.Y) * scale) + grid;
             x0 = Math.Max(0, x0 / grid * grid); y0 = Math.Max(0, y0 / grid * grid);
-            x1 = Math.Min(wpx, (x1 + grid - 1) / grid * grid); y1 = Math.Min(hpx, (y1 + grid - 1) / grid * grid);
+            x1 = Math.Min(wpx, Math.Max(0, (x1 + grid - 1) / grid * grid)); y1 = Math.Min(hpx, Math.Max(0, (y1 + grid - 1) / grid * grid));
+            if (x1 <= x0 || y1 <= y0) return;
             var regionKey = new RenderKey(page, wpx, hpx, x0, y0, x1 - x0, y1 - y0, rot);
             var reg = svc.Pages.Get(regionKey);
             if (reg != null)
@@ -338,7 +363,8 @@ namespace Kuronuri.App
             var badges = new List<(string Number, string? Code, BoxD Box, bool Warn)>();
             foreach (var item in onPage)
             {
-                var shown = dragPage && _drag == DragKind.Move && s.IsSelected(item.Id) ? ShapeOps.Translate(item, _moveDx, _moveDy) : item;
+                RedactionItem shown = dragPage && _drag == DragKind.Move && s.IsSelected(item.Id) ? ShapeOps.Translate(item, _moveDx, _moveDy) : item;
+                if (_drag == DragKind.Resize && _resizeItem != null && item.Id == _resizeItem.Id) shown = item with { Shapes = new Shape[] { _resizeRect! } };
                 var bb = ShapeOps.Box(shown);
                 if (s.IsSelected(item.Id))
                 {
@@ -655,8 +681,11 @@ namespace Kuronuri.App
                     break;
                 case DragKind.TextSel:
                 {
-                    int idx = _text!.HitChar(ToPage(pos), 1.5 / v.DipPerPt + 0.5);
-                    if (idx >= 0) _textEnd = idx;
+                    if (_text != null)
+                    {
+                        int idx = _text.HitChar(ToPage(pos), 1.5 / v.DipPerPt + 0.5);
+                        if (idx >= 0) _textEnd = idx;
+                    }
                     break;
                 }
                 case DragKind.Stroke:
@@ -793,8 +822,9 @@ namespace Kuronuri.App
                 }
                 case DragKind.TextSel:
                 {
-                    var rects = TextRects.ForRange(_text!, Math.Min(_textStart, _textEnd), Math.Max(_textStart, _textEnd));
+                    var text = _text;
                     _text = null;
+                    var rects = text != null ? TextRects.ForRange(text, Math.Min(_textStart, _textEnd), Math.Max(_textStart, _textEnd)) : new List<RectShape>();
                     if (rects.Count > 0)
                     {
                         var cmd = new AddItemCommand(new RedactionItem(Guid.NewGuid(), BasePage, rects.Cast<Shape>().ToList(), Host.CurrentReason));
@@ -805,9 +835,12 @@ namespace Kuronuri.App
                 }
                 case DragKind.Stroke:
                 {
-                    var stroke = ShapeOps.FinishStroke(_stroke, Host.BrushPt);
-                    _stroke.Clear();
-                    Host.Execute(s.Grouper.AddStroke(s.Items, BasePage, stroke, Host.CurrentReason));
+                    if (_stroke.Count > 0)
+                    {
+                        var stroke = ShapeOps.FinishStroke(_stroke, Host.BrushPt);
+                        _stroke.Clear();
+                        Host.Execute(s.Grouper.AddStroke(s.Items, BasePage, stroke, Host.CurrentReason));
+                    }
                     UpdateCursor(s, e.GetPosition(this));
                     break;
                 }
@@ -821,6 +854,9 @@ namespace Kuronuri.App
             if (_drag == DragKind.None) return;
             _drag = DragKind.None;
             _stroke.Clear(); _rectStart = _rectEnd = null; _resizeItem = null; _resizeRect = null; _moveDx = _moveDy = 0; _text = null;
+            _hoverItem = null; _hoverShape = -1;
+            _brushHoverPage = -1; _brushHoverPt = null;
+            Cursor = null;
             ReleaseMouseCapture();
             InvalidateVisual();
         }
@@ -870,7 +906,8 @@ namespace Kuronuri.App
         protected override void OnLostMouseCapture(MouseEventArgs e)
         {
             base.OnLostMouseCapture(e);
-            if (_drag != DragKind.None && Mouse.LeftButton == MouseButtonState.Released && Mouse.MiddleButton == MouseButtonState.Released) CancelDrag();
+            // Once capture is lost (e.g. Alt+Tab or system dialog), MouseUp will never arrive: always cancel the drag.
+            if (_drag != DragKind.None) CancelDrag();
         }
     }
 
