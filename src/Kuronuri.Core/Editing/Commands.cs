@@ -81,7 +81,13 @@ namespace Kuronuri.Core.Editing
 
         internal override void Revert(ItemList list)
         {
-            for (int i = Parts.Count - 1; i >= 0; i--) Parts[i].Revert(list);
+            int idx = Parts.Count - 1;
+            try { for (; idx >= 0; idx--) Parts[idx].Revert(list); }
+            catch
+            {
+                for (int i = idx + 1; i < Parts.Count; i++) Parts[i].Apply(list);
+                throw;
+            }
         }
 
         public override IEnumerable<RedactionItem> ItemsAfter => Final(true);

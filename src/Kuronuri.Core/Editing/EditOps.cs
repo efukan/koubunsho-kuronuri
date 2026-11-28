@@ -48,7 +48,7 @@ namespace Kuronuri.Core.Editing
 
         public static EditCommand? MoveMany(IEnumerable<RedactionItem> items, double dx, double dy)
         {
-            var parts = items.Select(i => Move(i, dx, dy)).Where(c => c != null).Select(c => c!).ToList();
+            var parts = UniqueById(items).Select(i => Move(i, dx, dy)).Where(c => c != null).Select(c => c!).ToList();
             return parts.Count == 0 ? null : parts.Count == 1 ? parts[0] : new CompositeCommand(parts);
         }
 
@@ -62,14 +62,20 @@ namespace Kuronuri.Core.Editing
 
         public static EditCommand? SetReason(IEnumerable<RedactionItem> items, Reason? reason)
         {
-            var parts = items.Where(i => i.Reason != reason).Select(i => (EditCommand)new ReplaceItemCommand(i, i with { Reason = reason })).ToList();
+            var parts = UniqueById(items).Where(i => i.Reason != reason).Select(i => (EditCommand)new ReplaceItemCommand(i, i with { Reason = reason })).ToList();
             return parts.Count == 0 ? null : parts.Count == 1 ? parts[0] : new CompositeCommand(parts);
         }
 
         public static EditCommand? Delete(IEnumerable<RedactionItem> items)
         {
-            var parts = items.Select(i => (EditCommand)new RemoveItemCommand(i)).ToList();
+            var parts = UniqueById(items).Select(i => (EditCommand)new RemoveItemCommand(i)).ToList();
             return parts.Count == 0 ? null : parts.Count == 1 ? parts[0] : new CompositeCommand(parts);
+        }
+
+        private static IEnumerable<RedactionItem> UniqueById(IEnumerable<RedactionItem> items)
+        {
+            var seen = new HashSet<Guid>();
+            foreach (var item in items) if (seen.Add(item.Id)) yield return item;
         }
 
         /// <summary>Eraser: removes one shape; an item left without shapes is removed.</summary>
@@ -82,16 +88,21 @@ namespace Kuronuri.Core.Editing
         }
 
         public static bool CanMerge(IReadOnlyCollection<RedactionItem> items) =>
-            items.Count >= 2 && items.Select(i => i.PageIndex).Distinct().Count() == 1;
+            items.Count >= 2 &&
+            items.Select(i => i.Id).Distinct().Count() == items.Count &&
+            items.Select(i => i.PageIndex).Distinct().Count() == 1;
 
         /// <summary>
         /// Several items on one page become one. The display-order first item keeps its id; shapes are concatenated in
         /// display order. The reason is taken from the first item (display order) that has one.
+        /// Pass <paramref name="layout"/> and <paramref name="basePages"/> to respect user page rotation (ARCHITECTURE §4.4).
         /// </summary>
-        public static EditCommand Merge(IReadOnlyCollection<RedactionItem> items)
+        public static EditCommand Merge(IReadOnlyCollection<RedactionItem> items, PageLayout? layout = null, IReadOnlyList<PageInfo>? basePages = null)
         {
-            if (!CanMerge(items)) throw new InvalidOperationException("merge needs two or more items on the same page");
-            var ordered = ShapeMath.InDisplayOrder(items);
+            if (!CanMerge(items)) throw new InvalidOperationException("merge needs two or more distinct items on the same page");
+            var ordered = layout != null && basePages != null
+                ? Geometry.CoordMap.InDisplayOrder(items, layout, basePages)
+                : ShapeMath.InDisplayOrder(items);
             var first = ordered[0];
             var merged = first with
             {

@@ -44,25 +44,56 @@ namespace Kuronuri.Core.Text
                 try
                 {
                     int n = Math.Max(0, N.FPDFText_CountChars(tp));
-                    var chars = new string[n];
-                    var boxes = new BoxD[n];
+                    var chars = new List<string>(n);
+                    var boxes = new List<BoxD>(n);
                     for (int i = 0; i < n; i++)
                     {
                         uint code = N.FPDFText_GetUnicode(tp, i);
-                        chars[i] = code == 0 ? "" : code <= 0xFFFF || code > 0x10FFFF ? ((char)(code & 0xFFFF)).ToString() : char.ConvertFromUtf32((int)code);
-                        boxes[i] = default;
-                        if (N.FPDFText_IsGenerated(tp, i) == 1) continue;
-                        if (!N.FPDFText_GetLooseCharBox(tp, i, out var r)) continue;
-                        // User space -> display space through CoordMap (the only place that knows /Rotate).
-                        CoordMap.UserToDisplay(g, r.Left, r.Top, out double ax, out double ay);
-                        CoordMap.UserToDisplay(g, r.Right, r.Bottom, out double bx, out double by);
-                        var b = new BoxD(Math.Min(ax, bx), Math.Min(ay, by), Math.Max(ax, bx), Math.Max(ay, by));
-                        if (HasBox(b)) boxes[i] = b;
+                        BoxD box = ReadCharBox(tp, i, g);
+                        // Combine UTF-16 surrogate pairs (e.g. supplementary Kanji like 𠮷) into one valid character entry
+                        // so Unicode normalization never sees a lone surrogate.
+                        if (code >= 0xD800 && code <= 0xDBFF && i + 1 < n)
+                        {
+                            uint next = N.FPDFText_GetUnicode(tp, i + 1);
+                            if (next >= 0xDC00 && next <= 0xDFFF)
+                            {
+                                BoxD nextBox = ReadCharBox(tp, i + 1, g);
+                                chars.Add(new string(new[] { (char)code, (char)next }));
+                                boxes.Add(UnionBoxes(box, nextBox));
+                                i++;
+                                continue;
+                            }
+                        }
+                        string ch = code == 0 ? ""
+                            : (code >= 0xD800 && code <= 0xDFFF) ? ""   // drop unpaired surrogate
+                            : code <= 0xFFFF ? ((char)code).ToString()
+                            : code <= 0x10FFFF ? char.ConvertFromUtf32((int)code)
+                            : "";
+                        chars.Add(ch);
+                        boxes.Add(box);
                     }
-                    return new PageText(pageIndex, g.Wd, g.Hd, chars, boxes);
+                    return new PageText(pageIndex, g.Wd, g.Hd, chars.ToArray(), boxes.ToArray());
                 }
                 finally { N.FPDFText_ClosePage(tp); }
             }
+        }
+
+        private static BoxD ReadCharBox(IntPtr tp, int index, PageGeometry g)
+        {
+            if (N.FPDFText_IsGenerated(tp, index) == 1) return default;
+            if (!N.FPDFText_GetLooseCharBox(tp, index, out var r)) return default;
+            // User space -> display space through CoordMap (the only place that knows /Rotate).
+            CoordMap.UserToDisplay(g, r.Left, r.Top, out double ax, out double ay);
+            CoordMap.UserToDisplay(g, r.Right, r.Bottom, out double bx, out double by);
+            var b = new BoxD(Math.Min(ax, bx), Math.Min(ay, by), Math.Max(ax, bx), Math.Max(ay, by));
+            return HasBox(b) ? b : default;
+        }
+
+        private static BoxD UnionBoxes(BoxD a, BoxD b)
+        {
+            if (!HasBox(a)) return b;
+            if (!HasBox(b)) return a;
+            return new BoxD(Math.Min(a.L, b.L), Math.Min(a.T, b.T), Math.Max(a.R, b.R), Math.Max(a.B, b.B));
         }
 
         /// <summary>For tests: a page text built from explicit characters and boxes.</summary>

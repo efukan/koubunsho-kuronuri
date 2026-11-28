@@ -91,15 +91,18 @@ namespace Kuronuri.Core.Model
         public static RedactionItem Translate(RedactionItem item, double dx, double dy) =>
             item with { Shapes = item.Shapes.Select(s => Translate(s, dx, dy)).ToList() };
 
-        /// <summary>Keeps every shape inside the page by limiting (dx, dy). Returns the clamped delta.</summary>
+        /// <summary>
+        /// Keeps every shape inside the page by limiting (dx, dy). Shapes that already overhang an edge (e.g. a wide
+        /// freehand stroke at x=0) are prevented from moving further outside without being teleported inward.
+        /// </summary>
         public static (double Dx, double Dy) ClampDelta(RedactionItem item, double dx, double dy, double pageW, double pageH)
         {
             var b = Box(item);
-            if (b.L + dx < 0) dx = -b.L;
-            if (b.R + dx > pageW) dx = pageW - b.R;
-            if (b.T + dy < 0) dy = -b.T;
-            if (b.B + dy > pageH) dy = pageH - b.B;
-            return (dx, dy);
+            double minDx = Math.Min(0, -b.L);
+            double maxDx = Math.Max(0, pageW - b.R);
+            double minDy = Math.Min(0, -b.T);
+            double maxDy = Math.Max(0, pageH - b.B);
+            return (Clamp(dx, minDx, maxDx), Clamp(dy, minDy, maxDy));
         }
 
         /// <summary>Rectangle from two corner points, clipped to the page.</summary>
@@ -110,7 +113,7 @@ namespace Kuronuri.Core.Model
             return new RectShape(l, t, r - l, bt - t);
         }
 
-        public static double Clamp(double v, double lo, double hi) => v < lo ? lo : v > hi ? hi : v;
+        public static double Clamp(double v, double lo, double hi) => double.IsNaN(v) || v < lo ? lo : v > hi ? hi : v;
 
         /// <summary>True when p lies on the shape (within tolerance pt).</summary>
         public static bool Hit(Shape s, Point2 p, double tolerance)

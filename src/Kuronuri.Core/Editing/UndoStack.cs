@@ -54,6 +54,7 @@ namespace Kuronuri.Core.Editing
 
         public void Execute(EditCommand cmd)
         {
+            if (cmd == null) throw new ArgumentNullException(nameof(cmd));
             cmd.Apply(_list);
             _undo.AddLast((cmd, _nextSerial++));
             _redo.Clear();
@@ -83,8 +84,9 @@ namespace Kuronuri.Core.Editing
         public EditCommand? Redo()
         {
             if (_redo.Count == 0) return null;
-            var top = _redo.Pop();
+            var top = _redo.Peek();
             top.Cmd.Apply(_list);
+            _redo.Pop();
             _undo.AddLast(top);
             _list.RaiseChanged();
             StateChanged?.Invoke(this, EventArgs.Empty);

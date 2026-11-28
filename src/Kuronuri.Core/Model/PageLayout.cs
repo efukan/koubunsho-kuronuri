@@ -62,6 +62,7 @@ namespace Kuronuri.Core.Model
 
         /// <summary>Order is a permutation of 0..n-1, rotations are 0..3, and all lists have n entries.</summary>
         public bool IsValidFor(int pageCount) =>
+            pageCount >= 0 && Order != null && Rotations != null && Excluded != null &&
             Order.Count == pageCount && Rotations.Count == pageCount && Excluded.Count == pageCount &&
             Order.OrderBy(p => p).SequenceEqual(Enumerable.Range(0, pageCount)) && Rotations.All(r => r >= 0 && r <= 3);
     }

@@ -36,19 +36,40 @@ namespace Kuronuri.Core.Text
     /// <summary>Text search over <see cref="PageText"/> (ARCHITECTURE §11.5). Pure; no PDFium calls.</summary>
     public static class TextSearch
     {
+        private const string DashClass = @"[-‐‑‒–—―−ー]";
+
         /// <summary>Fixed patterns, written for the normalized text (NFKC, lower case; whitespace removed by default).</summary>
         public static readonly IReadOnlyList<(string Name, string Pattern)> Presets = new[]
         {
-            ("電話番号", @"(?<!\d)0\d{1,4}[-(]?\d{1,4}[-)]?\d{3,4}(?!\d)"),
+            ("電話番号", @"(?<!\d)0\d{1,4}[" + DashClass.Substring(1, DashClass.Length - 2) + @"(]?\d{1,4}[" + DashClass.Substring(1, DashClass.Length - 2) + @")]?\d{3,4}(?!\d)"),
             ("メールアドレス", @"[a-z0-9._%+\-]+@[a-z0-9\-]+(\.[a-z0-9\-]+)*\.[a-z]{2,}"),
-            ("郵便番号", @"(?<!\d)\d{3}-\d{4}(?!\d)"),
-            ("12 桁の番号", @"(?<!\d)\d{4}-?\d{4}-?\d{4}(?!\d)"),
+            ("郵便番号", @"(?<!\d)\d{3}" + DashClass + @"\d{4}(?!\d)"),
+            ("12 桁の番号", @"(?<!\d)\d{4}" + DashClass + @"?\d{4}" + DashClass + @"?\d{4}(?!\d)"),
         };
 
         public const int PreviewContext = 12;
 
-        /// <summary>NFKC + lower case, so that full-width / half-width and case do not matter.</summary>
-        public static string Normalize(string s) => s.Normalize(NormalizationForm.FormKC).ToLowerInvariant();
+        /// <summary>NFKC + lower case, so that full-width / half-width and case do not matter. Safe on lone surrogates.</summary>
+        public static string Normalize(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            try { return s.Normalize(NormalizationForm.FormKC).ToLowerInvariant(); }
+            catch (ArgumentException)
+            {
+                // Strip unpaired UTF-16 surrogates so normalization never crashes search on malformed PDF text.
+                var sb = new StringBuilder(s.Length);
+                for (int i = 0; i < s.Length; i++)
+                {
+                    char c = s[i];
+                    if (char.IsHighSurrogate(c))
+                    {
+                        if (i + 1 < s.Length && char.IsLowSurrogate(s[i + 1])) { sb.Append(c); sb.Append(s[++i]); }
+                    }
+                    else if (!char.IsLowSurrogate(c)) sb.Append(c);
+                }
+                return sb.Length == 0 ? "" : sb.ToString().Normalize(NormalizationForm.FormKC).ToLowerInvariant();
+            }
+        }
 
         private static bool IsSpace(string c) => c.Length == 0 || c.All(char.IsWhiteSpace);
 
@@ -62,16 +83,18 @@ namespace Kuronuri.Core.Text
                 string c = t.Chars[i];
                 if (c.Length == 0 || (ignoreWhitespace && IsSpace(c))) continue;
                 string n = Normalize(c);
+                if (n.Length == 0 || (ignoreWhitespace && IsSpace(n))) continue;
                 sb.Append(n);
                 for (int k = 0; k < n.Length; k++) map.Add(i);
             }
             return (sb.ToString(), map.ToArray());
         }
 
-        public static string PreparePattern(string pattern, TextSearchOptions o)
+        public static string PreparePattern(string? pattern, TextSearchOptions o)
         {
-            if (o.Regex) return pattern;
-            string p = Normalize(pattern);
+            if (string.IsNullOrEmpty(pattern)) return "";
+            if (o.Regex) return pattern!;
+            string p = Normalize(pattern!);
             return o.IgnoreWhitespace ? new string(p.Where(ch => !char.IsWhiteSpace(ch)).ToArray()) : p;
         }
 
@@ -118,6 +141,7 @@ namespace Kuronuri.Core.Text
         /// </summary>
         public static bool IsCovered(TextHit hit, IEnumerable<RedactionItem> items)
         {
+            if (hit.Rects.Count == 0) return false;
             var shapes = items.Where(i => i.PageIndex == hit.Page).SelectMany(i => i.Shapes).ToList();
             if (shapes.Count == 0) return false;
             foreach (var r in hit.Rects)
