@@ -79,13 +79,20 @@ namespace Kuronuri.Core.Export
         {
             using (var ms = new MemoryStream())
             {
-                ms.WriteByte(0x78); ms.WriteByte(0x9C);
-                using (var ds = new DeflateStream(ms, level, true)) ds.Write(data, offset, count);
-                uint a = 1, b = 0;
-                for (int i = offset; i < offset + count; i++) { a = (a + data[i]) % 65521; b = (b + a) % 65521; }
-                uint adler = (b << 16) | a;
-                ms.WriteByte((byte)(adler >> 24)); ms.WriteByte((byte)(adler >> 16)); ms.WriteByte((byte)(adler >> 8)); ms.WriteByte((byte)adler);
-                return ms.ToArray();
+                try
+                {
+                    ms.WriteByte(0x78); ms.WriteByte(0x9C);
+                    using (var ds = new DeflateStream(ms, level, true)) ds.Write(data, offset, count);
+                    uint a = 1, b = 0;
+                    for (int i = offset; i < offset + count; i++) { a = (a + data[i]) % 65521; b = (b + a) % 65521; }
+                    uint adler = (b << 16) | a;
+                    ms.WriteByte((byte)(adler >> 24)); ms.WriteByte((byte)(adler >> 16)); ms.WriteByte((byte)(adler >> 8)); ms.WriteByte((byte)adler);
+                    return ms.ToArray();
+                }
+                finally
+                {
+                    if (ms.TryGetBuffer(out var seg) && seg.Array != null) Array.Clear(seg.Array, 0, seg.Array.Length);
+                }
             }
         }
     }

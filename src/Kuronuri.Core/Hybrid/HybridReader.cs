@@ -18,16 +18,29 @@ namespace Kuronuri.Core.Hybrid
         public static bool TryRead(PdfDoc doc, out byte[]? original, out byte[]? projectJson)
         {
             original = null; projectJson = null;
-            int n = N.FPDFDoc_GetAttachmentCount(doc.Handle);
-            for (int i = 0; i < n; i++)
+            bool ok = false;
+            try
             {
-                IntPtr att = N.FPDFDoc_GetAttachment(doc.Handle, i);
-                if (att == IntPtr.Zero) continue;
-                string name = Name(att);
-                if (name == HybridWriter.OriginalName && original == null) original = Data(att);
-                else if (name == HybridWriter.ProjectName && projectJson == null) projectJson = Data(att);
+                int n = N.FPDFDoc_GetAttachmentCount(doc.Handle);
+                for (int i = 0; i < n; i++)
+                {
+                    IntPtr att = N.FPDFDoc_GetAttachment(doc.Handle, i);
+                    if (att == IntPtr.Zero) continue;
+                    string name = Name(att);
+                    if (name == HybridWriter.OriginalName && original == null) original = Data(att);
+                    else if (name == HybridWriter.ProjectName && projectJson == null) projectJson = Data(att);
+                }
+                ok = original != null && projectJson != null;
+                return ok;
             }
-            return original != null && projectJson != null;
+            finally
+            {
+                if (!ok)
+                {
+                    if (original != null) { Array.Clear(original, 0, original.Length); original = null; }
+                    if (projectJson != null) { Array.Clear(projectJson, 0, projectJson.Length); projectJson = null; }
+                }
+            }
         }
 
         /// <summary>True when the document has any attachment with one of the two review-file names (cheap check, no data read).</summary>

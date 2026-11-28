@@ -142,6 +142,9 @@ namespace Kuronuri.Core.Model
                 dto = (ProjectDto)new DataContractJsonSerializer(typeof(ProjectDto)).ReadObject(ms);
             if (dto == null || dto.App != "kuronuri" || dto.Schema < 1 || dto.Schema > CurrentSchema) throw new InvalidDataException("unsupported project data");
             if (dto.Original == null || dto.Pages == null || dto.Items == null) throw new InvalidDataException("incomplete project data");
+            foreach (var pg in dto.Pages)
+                if (pg == null || !IsFinite(pg.W) || !IsFinite(pg.H) || pg.W <= 0 || pg.H <= 0)
+                    throw new InvalidDataException("invalid page size");
             var ids = new HashSet<string>();
             foreach (var i in dto.Items)
             {
@@ -157,14 +160,16 @@ namespace Kuronuri.Core.Model
                 if (!layout.IsValidFor(dto.Pages.Count)) throw new InvalidDataException("invalid layout");
             }
             return new RedactionProject(
-                new OriginalInfo(dto.Original.Sha256, dto.Original.Length, dto.Original.FileName),
+                new OriginalInfo(dto.Original.Sha256 ?? "", dto.Original.Length, dto.Original.FileName ?? ""),
                 dto.Pages.Select(x => new PageInfo(x.W, x.H, x.Rot)).ToList(),
                 dto.Items.Select(i => new RedactionItem(
                     Guid.Parse(i.Id), i.Page, i.Shapes.Select(FromDto).ToList(),
-                    i.Reason == null ? null : new Reason(i.Reason.Code, i.Reason.Label, i.Reason.Text))).ToList(),
+                    i.Reason == null ? null : new Reason(i.Reason.Code ?? "", i.Reason.Label ?? "", i.Reason.Text ?? ""))).ToList(),
                 dto.Style == "whiteBorder" ? RedactionStyle.WhiteWithBorder : RedactionStyle.Black,
                 layout);
         }
+
+        private static bool IsFinite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
 
         private static ShapeDto ToDto(Shape s)
         {
@@ -175,12 +180,25 @@ namespace Kuronuri.Core.Model
 
         private static Shape FromDto(ShapeDto d)
         {
-            if (d.T == "rect") return new RectShape(d.X ?? 0, d.Y ?? 0, d.W ?? 0, d.H ?? 0);
+            if (d == null) throw new InvalidDataException("null shape");
+            if (d.T == "rect")
+            {
+                double x = d.X ?? 0, y = d.Y ?? 0, w = d.W ?? 0, h = d.H ?? 0;
+                if (!IsFinite(x) || !IsFinite(y) || !IsFinite(w) || !IsFinite(h) || w < 0 || h < 0)
+                    throw new InvalidDataException("invalid rectangle");
+                return new RectShape(x, y, w, h);
+            }
             if (d.T == "stroke" && d.Pts != null && d.Pts.Length >= 2 && d.Pts.Length % 2 == 0)
             {
-                var pts = new List<Point2>();
-                for (int i = 0; i < d.Pts.Length; i += 2) pts.Add(new Point2(d.Pts[i], d.Pts[i + 1]));
-                return new StrokeShape(pts, d.Sw ?? 0);
+                double sw = d.Sw ?? 0;
+                if (!IsFinite(sw) || sw <= 0) throw new InvalidDataException("invalid stroke width");
+                var pts = new List<Point2>(d.Pts.Length / 2);
+                for (int i = 0; i < d.Pts.Length; i += 2)
+                {
+                    if (!IsFinite(d.Pts[i]) || !IsFinite(d.Pts[i + 1])) throw new InvalidDataException("invalid stroke point");
+                    pts.Add(new Point2(d.Pts[i], d.Pts[i + 1]));
+                }
+                return new StrokeShape(pts, sw);
             }
             throw new InvalidDataException("unknown shape");
         }

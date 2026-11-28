@@ -54,23 +54,25 @@ namespace Kuronuri.Core.Hybrid
             IEnumerable<string> forbiddenPaths, HybridOptions? opt = null, bool forceRaster = false)
         {
             opt ??= new HybridOptions();
-            SavePathGuard.EnsureAllowed(destPath, forbiddenPaths);
+            var sig = new FileSignature(project.Original.Length, project.Original.Sha256);
+            SavePathGuard.EnsureAllowed(destPath, forbiddenPaths, sig);
             if (project.Original.Length != original.LongLength || project.Original.Sha256 != Sha256Hex(original))
                 throw new InvalidOperationException("project does not describe this original");
             byte[] json = ProjectJson.Serialize(project, appVersion);
-            int pageCount;
-            using (var src = PdfDoc.FromBytes(original)) pageCount = src.PageCount;
-
             string part = SavePathGuard.PartPath(destPath);
             bool done = false;
             try
             {
+                int pageCount;
+                using (var src = PdfDoc.FromBytes(original)) pageCount = src.PageCount;
+
                 if (!forceRaster)
                 {
                     try
                     {
                         byte[] vec = HybridWriter.Build(original, json, project.Items, opt, project.Layout);
-                        WriteFile(part, vec);
+                        try { WriteFile(part, vec); }
+                        finally { Array.Clear(vec, 0, vec.Length); }
                         if (ReadBackOk(part, project, json, pageCount)) return Finish(ReviewSaveMethod.Vector);
                     }
                     catch (Exception e) when (!(e is IOException) && !(e is UnauthorizedAccessException)) { /* fall back below */ }
@@ -86,6 +88,7 @@ namespace Kuronuri.Core.Hybrid
             }
             finally
             {
+                Array.Clear(json, 0, json.Length);
                 if (!done) SavePathGuard.TryDelete(part);
             }
 
@@ -118,7 +121,11 @@ namespace Kuronuri.Core.Hybrid
                     {
                         return orig!.LongLength == project.Original.Length && Sha256Hex(orig) == project.Original.Sha256 && js!.SequenceEqual(json);
                     }
-                    finally { Array.Clear(orig!, 0, orig!.Length); }
+                    finally
+                    {
+                        if (orig != null) Array.Clear(orig, 0, orig.Length);
+                        if (js != null) Array.Clear(js, 0, js.Length);
+                    }
                 }
             }
             catch (PdfLoadException) { return false; }
@@ -133,25 +140,31 @@ namespace Kuronuri.Core.Hybrid
         {
             if (!HybridReader.HasReviewAttachments(doc)) return null;
             if (!HybridReader.TryRead(doc, out var original, out var json)) return null;
-            RedactionProject project;
-            try { project = ProjectJson.Deserialize(json!); }
-            catch (Exception e) when (e is InvalidDataException || e is System.Runtime.Serialization.SerializationException || e is FormatException)
+            bool transferred = false;
+            try
             {
-                Array.Clear(original!, 0, original!.Length);
-                return null;   // someone else's attachments with the same names: treat the file as an original
+                RedactionProject project;
+                try { project = ProjectJson.Deserialize(json!); }
+                catch (Exception e) when (e is InvalidDataException || e is System.Runtime.Serialization.SerializationException || e is FormatException)
+                {
+                    return null;   // someone else's attachments with the same names: treat the file as an original
+                }
+                if (original!.LongLength != project.Original.Length || Sha256Hex(original) != project.Original.Sha256)
+                    throw new ReviewFileCorruptException();
+                // The original must open, and the recorded page geometry must match it.
+                using (var src = PdfDoc.FromBytes(original))
+                {
+                    if (src.PageCount <= 0 || src.PageCount != project.Pages.Count) throw new ReviewFileCorruptException();
+                    if (project.Items.Any(i => i.PageIndex < 0 || i.PageIndex >= src.PageCount)) throw new ReviewFileCorruptException();
+                }
+                transferred = true;
+                return new ReviewContent(original, project);
             }
-            if (original!.LongLength != project.Original.Length || Sha256Hex(original) != project.Original.Sha256)
+            finally
             {
-                Array.Clear(original, 0, original.Length);
-                throw new ReviewFileCorruptException();
+                if (json != null) Array.Clear(json, 0, json.Length);
+                if (!transferred && original != null) Array.Clear(original, 0, original.Length);
             }
-            // The original must open, and the recorded page geometry must match it.
-            using (var src = PdfDoc.FromBytes(original))
-            {
-                if (src.PageCount != project.Pages.Count) throw new ReviewFileCorruptException();
-                if (project.Items.Any(i => i.PageIndex < 0 || i.PageIndex >= src.PageCount)) throw new ReviewFileCorruptException();
-            }
-            return new ReviewContent(original, project);
         }
 
         public static string DefaultReviewName(string originalFileName) =>

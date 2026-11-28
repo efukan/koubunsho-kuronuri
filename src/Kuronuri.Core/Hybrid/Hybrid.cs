@@ -36,29 +36,42 @@ namespace Kuronuri.Core.Hybrid
             Matrix t = pg.Transform == null ? Matrix.Identity : pg.Transform.Value;
             Func<Point, Point> m = p => map(t.Transform(p));
             IntPtr path = IntPtr.Zero;
-            foreach (PathFigure fig in pg.Figures)
+            try
             {
-                Point cur = fig.StartPoint, q = m(cur);
-                if (path == IntPtr.Zero) path = N.FPDFPageObj_CreateNewPath((float)q.X, (float)q.Y);
-                else N.FPDFPath_MoveTo(path, (float)q.X, (float)q.Y);
-                foreach (PathSegment seg in fig.Segments)
+                foreach (PathFigure fig in pg.Figures)
                 {
-                    if (seg is LineSegment ls) { Line(path, m(ls.Point)); cur = ls.Point; }
-                    else if (seg is PolyLineSegment pls) { foreach (Point p in pls.Points) { Line(path, m(p)); cur = p; } }
-                    else if (seg is BezierSegment bs) { Cubic(path, m(bs.Point1), m(bs.Point2), m(bs.Point3)); cur = bs.Point3; }
-                    else if (seg is PolyBezierSegment pbs)
+                    Point cur = fig.StartPoint, q = m(cur);
+                    if (path == IntPtr.Zero)
                     {
-                        for (int i = 0; i + 2 < pbs.Points.Count; i += 3) { Cubic(path, m(pbs.Points[i]), m(pbs.Points[i + 1]), m(pbs.Points[i + 2])); cur = pbs.Points[i + 2]; }
+                        path = N.FPDFPageObj_CreateNewPath((float)q.X, (float)q.Y);
+                        if (path == IntPtr.Zero) throw new InvalidOperationException("FPDFPageObj_CreateNewPath failed");
                     }
-                    else if (seg is QuadraticBezierSegment qs) { Quad(path, m, cur, qs.Point1, qs.Point2); cur = qs.Point2; }
-                    else if (seg is PolyQuadraticBezierSegment pqs)
+                    else N.FPDFPath_MoveTo(path, (float)q.X, (float)q.Y);
+                    foreach (PathSegment seg in fig.Segments)
                     {
-                        for (int i = 0; i + 1 < pqs.Points.Count; i += 2) { Quad(path, m, cur, pqs.Points[i], pqs.Points[i + 1]); cur = pqs.Points[i + 1]; }
+                        if (seg is LineSegment ls) { Line(path, m(ls.Point)); cur = ls.Point; }
+                        else if (seg is PolyLineSegment pls) { foreach (Point p in pls.Points) { Line(path, m(p)); cur = p; } }
+                        else if (seg is BezierSegment bs) { Cubic(path, m(bs.Point1), m(bs.Point2), m(bs.Point3)); cur = bs.Point3; }
+                        else if (seg is PolyBezierSegment pbs)
+                        {
+                            for (int i = 0; i + 2 < pbs.Points.Count; i += 3) { Cubic(path, m(pbs.Points[i]), m(pbs.Points[i + 1]), m(pbs.Points[i + 2])); cur = pbs.Points[i + 2]; }
+                        }
+                        else if (seg is QuadraticBezierSegment qs) { Quad(path, m, cur, qs.Point1, qs.Point2); cur = qs.Point2; }
+                        else if (seg is PolyQuadraticBezierSegment pqs)
+                        {
+                            for (int i = 0; i + 1 < pqs.Points.Count; i += 2) { Quad(path, m, cur, pqs.Points[i], pqs.Points[i + 1]); cur = pqs.Points[i + 1]; }
+                        }
                     }
+                    if (fig.IsClosed) N.FPDFPath_Close(path);
                 }
-                if (fig.IsClosed) N.FPDFPath_Close(path);
+                IntPtr result = path;
+                path = IntPtr.Zero;
+                return result;
             }
-            return path;
+            finally
+            {
+                if (path != IntPtr.Zero) N.FPDFPageObj_Destroy(path);
+            }
         }
 
         private static bool Supported(PathGeometry pg) => pg.Figures.All(f => f.Segments.All(s =>
@@ -116,12 +129,13 @@ namespace Kuronuri.Core.Hybrid
             {
                 var basePages = Export.FinalExporter.ReadPageInfos(src);
                 var plan = Export.OutputPlan.Build(basePages, items, layout, includeExcluded: true);
-                string range = string.Join(",", plan.Pages.Select(p => (p.BasePage + 1).ToString(CultureInfo.InvariantCulture)));
+                string? range = BuildImportRange(plan.Pages);
                 if (!N.FPDF_ImportPages(dst.Handle, src.Handle, range, 0)) throw new InvalidOperationException("FPDF_ImportPages failed");
                 int n = dst.PageCount;
                 if (n != src.PageCount) throw new InvalidOperationException("imported page count mismatch");
                 var ordered = plan.Items.ToList();   // view coordinates, output page index, display order
-                var wm = opt.DrawText ? TextOutline.Build(opt.Watermark, 100, true) : null;
+                var wm = opt.DrawText && !string.IsNullOrWhiteSpace(opt.Watermark) ? TextOutline.Build(opt.Watermark, 100, true) : null;
+                if (wm != null && (wm.Bounds.IsEmpty || wm.Bounds.Width <= 0 || wm.Bounds.Height <= 0)) wm = null;
                 IntPtr wmX = IntPtr.Zero; double wmW = 0, wmH = 0;
                 if (wm != null && opt.SharedWatermark) wmX = CreateWatermarkXObject(dst, wm, out wmW, out wmH);
 
@@ -214,8 +228,42 @@ namespace Kuronuri.Core.Hybrid
 
                 AddAttachment(dst.Handle, OriginalName, original);
                 AddAttachment(dst.Handle, ProjectName, projectJson);
-                using (var ms = new MemoryStream()) { dst.SaveTo(ms, N.FPDF_NO_INCREMENTAL); return ms.ToArray(); }
+                using (var ms = new MemoryStream())
+                {
+                    try { dst.SaveTo(ms, N.FPDF_NO_INCREMENTAL); return ms.ToArray(); }
+                    finally { if (ms.TryGetBuffer(out var seg) && seg.Array != null) Array.Clear(seg.Array, 0, seg.Array.Length); }
+                }
             }
+        }
+
+        /// <summary>
+        /// Builds a compact 1-based page range for FPDF_ImportPages: returns null when pages are in identity order
+        /// (letting PDFium import directly without parsing a range string) and collapses contiguous ascending runs.
+        /// </summary>
+        internal static string? BuildImportRange(IReadOnlyList<Export.OutputPage> pages)
+        {
+            if (pages.Count == 0) return "";
+            bool identity = true;
+            for (int i = 0; i < pages.Count; i++) if (pages[i].BasePage != i) { identity = false; break; }
+            if (identity) return null;
+
+            var sb = new StringBuilder();
+            int idx = 0;
+            while (idx < pages.Count)
+            {
+                int start = pages[idx].BasePage + 1;
+                int end = start;
+                while (idx + 1 < pages.Count && pages[idx + 1].BasePage + 1 == end + 1)
+                {
+                    idx++;
+                    end++;
+                }
+                if (sb.Length > 0) sb.Append(',');
+                sb.Append(start.ToString(CultureInfo.InvariantCulture));
+                if (end > start) sb.Append('-').Append(end.ToString(CultureInfo.InvariantCulture));
+                idx++;
+            }
+            return sb.ToString();
         }
 
         /// <summary>Draws the watermark once on a temporary one-page document and imports that page into dst as a Form XObject.</summary>
@@ -258,29 +306,42 @@ namespace Kuronuri.Core.Hybrid
             {
                 Point a = ToUser(m, r.X, r.Y), b = ToUser(m, r.X + r.W, r.Y), c = ToUser(m, r.X + r.W, r.Y + r.H), d = ToUser(m, r.X, r.Y + r.H);
                 IntPtr path = N.FPDFPageObj_CreateNewPath((float)a.X, (float)a.Y);
-                N.FPDFPath_LineTo(path, (float)b.X, (float)b.Y);
-                N.FPDFPath_LineTo(path, (float)c.X, (float)c.Y);
-                N.FPDFPath_LineTo(path, (float)d.X, (float)d.Y);
-                N.FPDFPath_Close(path);
-                N.FPDFPath_SetDrawMode(path, N.FPDF_FILLMODE_ALTERNATE, true);
-                N.FPDFPageObj_SetFillColor(path, 255, 0, 0, 64);
-                N.FPDFPageObj_SetStrokeColor(path, 255, 0, 0, 255);
-                N.FPDFPageObj_SetStrokeWidth(path, 1f);
-                return path;
+                if (path == IntPtr.Zero) throw new InvalidOperationException("FPDFPageObj_CreateNewPath failed");
+                try
+                {
+                    N.FPDFPath_LineTo(path, (float)b.X, (float)b.Y);
+                    N.FPDFPath_LineTo(path, (float)c.X, (float)c.Y);
+                    N.FPDFPath_LineTo(path, (float)d.X, (float)d.Y);
+                    N.FPDFPath_Close(path);
+                    N.FPDFPath_SetDrawMode(path, N.FPDF_FILLMODE_ALTERNATE, true);
+                    N.FPDFPageObj_SetFillColor(path, 255, 0, 0, 64);
+                    N.FPDFPageObj_SetStrokeColor(path, 255, 0, 0, 255);
+                    N.FPDFPageObj_SetStrokeWidth(path, 1f);
+                    IntPtr result = path; path = IntPtr.Zero;
+                    return result;
+                }
+                finally { if (path != IntPtr.Zero) N.FPDFPageObj_Destroy(path); }
             }
             else
             {
                 var st = (StrokeShape)s;
+                if (st.Points == null || st.Points.Count == 0) throw new ArgumentException("stroke has no points");
                 Point p0 = ToUser(m, st.Points[0].X, st.Points[0].Y);
                 IntPtr path = N.FPDFPageObj_CreateNewPath((float)p0.X, (float)p0.Y);
-                if (st.Points.Count == 1) N.FPDFPath_LineTo(path, (float)p0.X, (float)p0.Y);
-                for (int i = 1; i < st.Points.Count; i++) { Point p = ToUser(m, st.Points[i].X, st.Points[i].Y); N.FPDFPath_LineTo(path, (float)p.X, (float)p.Y); }
-                N.FPDFPath_SetDrawMode(path, N.FPDF_FILLMODE_NONE, true);
-                N.FPDFPageObj_SetStrokeColor(path, 255, 0, 0, 96);
-                N.FPDFPageObj_SetStrokeWidth(path, (float)st.WidthPt);
-                N.FPDFPageObj_SetLineCap(path, N.FPDF_LINECAP_ROUND);
-                N.FPDFPageObj_SetLineJoin(path, N.FPDF_LINEJOIN_ROUND);
-                return path;
+                if (path == IntPtr.Zero) throw new InvalidOperationException("FPDFPageObj_CreateNewPath failed");
+                try
+                {
+                    if (st.Points.Count == 1) N.FPDFPath_LineTo(path, (float)p0.X, (float)p0.Y);
+                    for (int i = 1; i < st.Points.Count; i++) { Point p = ToUser(m, st.Points[i].X, st.Points[i].Y); N.FPDFPath_LineTo(path, (float)p.X, (float)p.Y); }
+                    N.FPDFPath_SetDrawMode(path, N.FPDF_FILLMODE_NONE, true);
+                    N.FPDFPageObj_SetStrokeColor(path, 255, 0, 0, 96);
+                    N.FPDFPageObj_SetStrokeWidth(path, (float)st.WidthPt);
+                    N.FPDFPageObj_SetLineCap(path, N.FPDF_LINECAP_ROUND);
+                    N.FPDFPageObj_SetLineJoin(path, N.FPDF_LINEJOIN_ROUND);
+                    IntPtr result = path; path = IntPtr.Zero;
+                    return result;
+                }
+                finally { if (path != IntPtr.Zero) N.FPDFPageObj_Destroy(path); }
             }
         }
 

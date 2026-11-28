@@ -78,16 +78,84 @@ namespace Kuronuri.Core.Geometry
         /// <returns>Number of pixels inside the true geometry that were NOT black after the black pass (must be 0).</returns>
         public static long Burn(IntPtr buffer, int w, int h, double sx, double sy, IReadOnlyList<Shape> shapes, RedactionStyle style)
         {
+            if (buffer == IntPtr.Zero) throw new ArgumentException("buffer must not be null", nameof(buffer));
+            if (shapes == null) throw new ArgumentNullException(nameof(shapes));
+            if (w <= 0 || h <= 0) throw new ArgumentOutOfRangeException(nameof(w), "image dimensions must be positive");
+            if (!IsPositiveFinite(sx) || !IsPositiveFinite(sy)) throw new ArgumentOutOfRangeException(nameof(sx), "scale must be positive and finite");
+            foreach (var s in shapes) ValidateShape(s);
+
             uint* p = (uint*)buffer;
             foreach (var s in shapes) Fill(p, w, h, sx, sy, s, 1, Black, false);
             long unburned = 0;
             foreach (var s in shapes) unburned += Fill(p, w, h, sx, sy, s, 0, Black, true);
             if (style == RedactionStyle.WhiteWithBorder)
             {
-                int border = Math.Max(2, (int)Math.Ceiling(0.75 * Math.Max(sx, sy)));
-                foreach (var s in shapes) Fill(p, w, h, sx, sy, s, 1 - border, White, false);
+                double rawBorder = Math.Ceiling(0.75 * Math.Max(sx, sy));
+                int maxSide = Math.Max(w, h);
+                int border = rawBorder >= maxSide ? maxSide : Math.Max(2, (int)rawBorder);
+                foreach (var s in shapes) FillWhiteInterior(p, w, h, sx, sy, s, border);
             }
             return unburned;
+        }
+
+        private static bool IsFinite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
+        private static bool IsPositiveFinite(double v) => IsFinite(v) && v > 0;
+
+        private static void ValidateShape(Shape s)
+        {
+            if (s is RectShape r)
+            {
+                if (!IsFinite(r.X) || !IsFinite(r.Y) || !IsFinite(r.W) || !IsFinite(r.H) || r.W < 0 || r.H < 0)
+                    throw new ArgumentException("invalid rectangle geometry");
+                return;
+            }
+            if (s is StrokeShape st)
+            {
+                if (st.Points == null || st.Points.Count == 0 || !IsPositiveFinite(st.WidthPt))
+                    throw new ArgumentException("invalid stroke geometry");
+                for (int i = 0; i < st.Points.Count; i++)
+                    if (!IsFinite(st.Points[i].X) || !IsFinite(st.Points[i].Y))
+                        throw new ArgumentException("invalid stroke point");
+                return;
+            }
+            throw new ArgumentException("unknown shape");
+        }
+
+        private static int ClampFloor(double v, int lo, int hi)
+        {
+            double f = Math.Floor(v);
+            if (f <= lo) return lo;
+            if (f >= hi) return hi;
+            return (int)f;
+        }
+
+        private static int ClampCeil(double v, int lo, int hi)
+        {
+            double c = Math.Ceiling(v);
+            if (c <= lo) return lo;
+            if (c >= hi) return hi;
+            return (int)c;
+        }
+
+        private static void FillWhiteInterior(uint* p, int w, int h, double sx, double sy, Shape s, int border)
+        {
+            int grow = 1 - border;
+            if (s is RectShape r)
+            {
+                double fl = Math.Floor(r.X * sx) - grow;
+                double ft = Math.Floor(r.Y * sy) - grow;
+                double fr = Math.Ceiling((r.X + r.W) * sx) + grow;
+                double fb = Math.Ceiling((r.Y + r.H) * sy) + grow;
+                // Keep ultra-thin shapes solid black rather than punching a 1px white slit that blurs under JPEG/downsampling.
+                if (fr - fl < 2 || fb - ft < 2) return;
+                Fill(p, w, h, sx, sy, s, grow, White, false);
+                return;
+            }
+            var st = (StrokeShape)s;
+            double scale = Math.Max(sx, sy);
+            double rad = Math.Ceiling(st.WidthPt / 2 * scale) + grow;
+            if (rad < 1.5) return;
+            Fill(p, w, h, sx, sy, s, grow, White, false);
         }
 
         // checkOnly = true: counts pixels that differ from color instead of writing.
@@ -96,8 +164,8 @@ namespace Kuronuri.Core.Geometry
             long bad = 0;
             if (s is RectShape r)
             {
-                int l = Math.Max(0, (int)Math.Floor(r.X * sx) - grow), t = Math.Max(0, (int)Math.Floor(r.Y * sy) - grow);
-                int rr = Math.Min(w, (int)Math.Ceiling((r.X + r.W) * sx) + grow), b = Math.Min(h, (int)Math.Ceiling((r.Y + r.H) * sy) + grow);
+                int l = ClampFloor(r.X * sx - grow, 0, w), t = ClampFloor(r.Y * sy - grow, 0, h);
+                int rr = ClampCeil((r.X + r.W) * sx + grow, 0, w), b = ClampCeil((r.Y + r.H) * sy + grow, 0, h);
                 for (int y = t; y < b; y++)
                 {
                     uint* row = p + (long)y * w;
@@ -115,8 +183,8 @@ namespace Kuronuri.Core.Geometry
             {
                 var a = st.Points[i]; var c = st.Points[Math.Min(i + 1, n - 1)];
                 double ax = a.X * sx, ay = a.Y * sy, bx = c.X * sx, by = c.Y * sy;
-                int l = Math.Max(0, (int)Math.Floor(Math.Min(ax, bx) - rad)), t = Math.Max(0, (int)Math.Floor(Math.Min(ay, by) - rad));
-                int rr = Math.Min(w, (int)Math.Ceiling(Math.Max(ax, bx) + rad) + 1), b = Math.Min(h, (int)Math.Ceiling(Math.Max(ay, by) + rad) + 1);
+                int l = ClampFloor(Math.Min(ax, bx) - rad, 0, w), t = ClampFloor(Math.Min(ay, by) - rad, 0, h);
+                int rr = ClampCeil(Math.Max(ax, bx) + rad + 1, 0, w), b = ClampCeil(Math.Max(ay, by) + rad + 1, 0, h);
                 double dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
                 for (int y = t; y < b; y++)
                 {
