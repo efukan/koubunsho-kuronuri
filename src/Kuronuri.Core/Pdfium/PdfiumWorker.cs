@@ -15,6 +15,7 @@ namespace Kuronuri.Core.Pdfium
         private readonly BlockingCollection<Action> _queue = new BlockingCollection<Action>();
         private readonly Thread _thread;
         private Exception? _initError;
+        private int _disposed;
 
         public PdfiumWorker()
         {
@@ -25,7 +26,12 @@ namespace Kuronuri.Core.Pdfium
                 _thread.Start();
                 ready.Wait();
             }
-            if (_initError != null) throw new InvalidOperationException("PDFium initialization failed", _initError);
+            if (_initError != null)
+            {
+                _disposed = 1;
+                _queue.Dispose();
+                throw new InvalidOperationException("PDFium initialization failed", _initError);
+            }
         }
 
         /// <summary>True when called from the worker thread.</summary>
@@ -47,7 +53,14 @@ namespace Kuronuri.Core.Pdfium
             if (IsWorkerThread)
             {
                 // Re-entrant call from inside a job: run inline (queuing would deadlock when awaited synchronously).
-                try { tcs.SetResult(func()); } catch (Exception e) { tcs.SetException(e); }
+                try { tcs.SetResult(func()); }
+                catch (OperationCanceledException) { tcs.TrySetCanceled(); }
+                catch (Exception e) { tcs.SetException(e); }
+                return tcs.Task;
+            }
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                tcs.TrySetException(new ObjectDisposedException(nameof(PdfiumWorker)));
                 return tcs.Task;
             }
             Action job = () =>
@@ -58,7 +71,10 @@ namespace Kuronuri.Core.Pdfium
                 catch (Exception e) { tcs.TrySetException(e); }
             };
             try { _queue.Add(job); }
-            catch (InvalidOperationException) { tcs.TrySetException(new ObjectDisposedException(nameof(PdfiumWorker))); }
+            catch (Exception e) when (e is InvalidOperationException || e is ObjectDisposedException)
+            {
+                tcs.TrySetException(new ObjectDisposedException(nameof(PdfiumWorker)));
+            }
             return tcs.Task;
         }
 
@@ -71,9 +87,12 @@ namespace Kuronuri.Core.Pdfium
 
         public void Dispose()
         {
-            if (_queue.IsAddingCompleted) return;
-            _queue.CompleteAdding();
-            if (!IsWorkerThread) _thread.Join(5000);
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            try { _queue.CompleteAdding(); } catch (ObjectDisposedException) { }
+            if (!IsWorkerThread && _thread.Join(5000))
+            {
+                try { _queue.Dispose(); } catch (ObjectDisposedException) { }
+            }
         }
     }
 }

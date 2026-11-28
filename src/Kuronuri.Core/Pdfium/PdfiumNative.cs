@@ -36,9 +36,11 @@ namespace Kuronuri.Core.Pdfium
         public struct FPDF_FILEWRITE { public int Version; public IntPtr WriteBlock; }
 
         // ---- kernel32
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
         public static extern IntPtr LoadLibraryEx(string path, IntPtr file, uint flags);
-        public const uint LOAD_WITH_ALTERED_SEARCH_PATH = 0x00000008;
+        public const uint LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR = 0x00000100;
+        public const uint LOAD_LIBRARY_SEARCH_SYSTEM32 = 0x00000800;
 
         // ---- fpdfview.h
         [DllImport(Dll)] public static extern void FPDF_InitLibrary();
@@ -84,6 +86,7 @@ namespace Kuronuri.Core.Pdfium
         [DllImport(Dll)] public static extern IntPtr FPDFPage_GetObject(IntPtr page, int index);
         [DllImport(Dll)] public static extern int FPDFPageObj_GetType(IntPtr pageObject);
         [DllImport(Dll)] public static extern void FPDFPage_InsertObject(IntPtr page, IntPtr pageObject);
+        [DllImport(Dll)] public static extern void FPDFPageObj_Destroy(IntPtr pageObject);
         [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFPage_GenerateContent(IntPtr page);
         [DllImport(Dll)] public static extern IntPtr FPDFPageObj_CreateNewPath(float x, float y);
         [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFPath_MoveTo(IntPtr path, float x, float y);

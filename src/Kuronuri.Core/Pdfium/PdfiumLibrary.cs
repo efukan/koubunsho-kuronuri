@@ -17,9 +17,11 @@ namespace Kuronuri.Core.Pdfium
             lock (Gate)
             {
                 if (_loaded) return;
-                string dir = Path.GetDirectoryName(typeof(PdfiumLibrary).Assembly.Location)!;
+                string dir = Path.GetDirectoryName(typeof(PdfiumLibrary).Assembly.Location)
+                    ?? throw new InvalidOperationException("application directory unavailable");
                 DllPath = Path.Combine(dir, "pdfium.dll");
-                IntPtr h = PdfiumNative.LoadLibraryEx(DllPath, IntPtr.Zero, PdfiumNative.LOAD_WITH_ALTERED_SEARCH_PATH);
+                IntPtr h = PdfiumNative.LoadLibraryEx(DllPath, IntPtr.Zero,
+                    PdfiumNative.LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | PdfiumNative.LOAD_LIBRARY_SEARCH_SYSTEM32);
                 // No path in the message (paths may identify the user / document location).
                 if (h == IntPtr.Zero) throw new InvalidOperationException("pdfium.dll load failed: win32 error " + Marshal.GetLastWin32Error());
                 PdfiumNative.FPDF_InitLibrary();

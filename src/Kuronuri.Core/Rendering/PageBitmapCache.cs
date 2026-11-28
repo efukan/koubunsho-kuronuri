@@ -29,8 +29,13 @@ namespace Kuronuri.Core.Rendering
 
         public long BudgetBytes { get; }
         public int MaxEntries { get; }
-        public long UsedBytes { get; private set; }
+        private long _usedBytes;
+        public long UsedBytes { get { lock (_gate) return _usedBytes; } }
         private long _evicted;
+        private long _generation;
+
+        /// <summary>Monotonically incremented on every <see cref="Clear"/> so stale renders cannot repopulate a cleared cache.</summary>
+        public long Generation { get { lock (_gate) return _generation; } }
 
         /// <summary>
         /// True (and resets the counter) when at least <paramref name="threshold"/> bytes were evicted since the last call.
@@ -86,17 +91,48 @@ namespace Kuronuri.Core.Rendering
             if (!bmp.IsFrozen) throw new ArgumentException("bitmap must be frozen");
             lock (_gate)
             {
-                if (_map.TryGetValue(key, out var old)) { _lru.Remove(old); _map.Remove(key); UsedBytes -= Cost(key); }
-                var node = _lru.AddFirst((key, bmp));
-                _map[key] = node;
-                UsedBytes += Cost(key);
-                Trim();
+                PutCore(key, bmp);
             }
+        }
+
+        /// <summary>Stores <paramref name="bmp"/> only if <see cref="Clear"/> has not been called since <paramref name="expectedGeneration"/>.</summary>
+        public bool PutIfGeneration(RenderKey key, BitmapSource bmp, long expectedGeneration)
+        {
+            if (!bmp.IsFrozen) throw new ArgumentException("bitmap must be frozen");
+            lock (_gate)
+            {
+                if (_generation != expectedGeneration) return false;
+                PutCore(key, bmp);
+                return true;
+            }
+        }
+
+        private void PutCore(RenderKey key, BitmapSource bmp)
+        {
+            if (_map.TryGetValue(key, out var old))
+            {
+                _lru.Remove(old);
+                _map.Remove(key);
+                long c = Cost(key);
+                _usedBytes -= c;
+                _evicted += c;
+            }
+            var node = _lru.AddFirst((key, bmp));
+            _map[key] = node;
+            _usedBytes += Cost(key);
+            Trim();
         }
 
         public void Clear()
         {
-            lock (_gate) { _lru.Clear(); _map.Clear(); UsedBytes = 0; }
+            lock (_gate)
+            {
+                _generation++;
+                _evicted += _usedBytes;
+                _lru.Clear();
+                _map.Clear();
+                _usedBytes = 0;
+            }
         }
 
         private void Trim()
@@ -113,7 +149,7 @@ namespace Kuronuri.Core.Rendering
             while (Over() && _lru.Count > 1) Remove(_lru.Last!);
         }
 
-        private bool Over() => UsedBytes > BudgetBytes || _map.Count > MaxEntries;
+        private bool Over() => _usedBytes > BudgetBytes || _map.Count > MaxEntries;
 
         /// <summary>
         /// Memory charged for one entry: the WIC bitmap plus the copy WPF keeps for drawing it. Measured on the 300-page
@@ -125,8 +161,9 @@ namespace Kuronuri.Core.Rendering
         {
             _lru.Remove(node);
             _map.Remove(node.Value.Key);
-            UsedBytes -= Cost(node.Value.Key);
-            _evicted += Cost(node.Value.Key);
+            long c = Cost(node.Value.Key);
+            _usedBytes -= c;
+            _evicted += c;
         }
     }
 
@@ -139,6 +176,7 @@ namespace Kuronuri.Core.Rendering
             public ulong TotalPhys, AvailPhys, TotalPageFile, AvailPageFile, TotalVirtual, AvailVirtual, AvailExtendedVirtual;
         }
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("kernel32", SetLastError = true)]
         private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX buffer);
 

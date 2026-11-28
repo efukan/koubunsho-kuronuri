@@ -13,13 +13,22 @@ namespace Kuronuri.Core.Pdfium
         public IntPtr Handle { get; private set; }
         private GCHandle _pin;
         private byte[]? _clearOnDispose;
+        private byte[]? _readChunk;
         private IntPtr _fileAccess;
         private PdfiumNative.GetBlockCallback? _callback;   // must stay referenced while the document is open
         private Stream? _stream;
 
         private PdfDoc() { }
 
-        public int PageCount => PdfiumNative.FPDF_GetPageCount(Handle);
+        public int PageCount
+        {
+            get { EnsureOpen(); return PdfiumNative.FPDF_GetPageCount(Handle); }
+        }
+
+        private void EnsureOpen()
+        {
+            if (Handle == IntPtr.Zero) throw new ObjectDisposedException(nameof(PdfDoc));
+        }
 
         public static PdfDoc CreateNew()
         {
@@ -31,12 +40,18 @@ namespace Kuronuri.Core.Pdfium
         /// <summary>The byte array is pinned until Dispose. With <paramref name="clearOnDispose"/> it is also zero-cleared then.</summary>
         public static PdfDoc FromBytes(byte[] data, bool clearOnDispose = false)
         {
+            if (data == null) throw new ArgumentNullException(nameof(data));
             var d = new PdfDoc();
-            d._pin = GCHandle.Alloc(data, GCHandleType.Pinned);
             if (clearOnDispose) d._clearOnDispose = data;
-            d.Handle = PdfiumNative.FPDF_LoadMemDocument64(d._pin.AddrOfPinnedObject(), (UIntPtr)(ulong)data.LongLength, null);
-            if (d.Handle == IntPtr.Zero) { uint e = PdfiumNative.FPDF_GetLastError(); d.Dispose(); throw new PdfLoadException(PdfLoadException.FromPdfiumError(e)); }
-            return d;
+            try
+            {
+                if (data.Length == 0) throw new PdfLoadException(PdfErrorKind.Format);
+                d._pin = GCHandle.Alloc(data, GCHandleType.Pinned);
+                d.Handle = PdfiumNative.FPDF_LoadMemDocument64(d._pin.AddrOfPinnedObject(), (UIntPtr)(ulong)data.LongLength, null);
+                if (d.Handle == IntPtr.Zero) { uint e = PdfiumNative.FPDF_GetLastError(); throw new PdfLoadException(PdfLoadException.FromPdfiumError(e)); }
+                return d;
+            }
+            catch { d.Dispose(); throw; }
         }
 
         /// <summary>Opens a file read-only (FileShare.Read) and reads it on demand. The original is never written.</summary>
@@ -52,54 +67,66 @@ namespace Kuronuri.Core.Pdfium
         /// <summary>Reads on demand through a callback. The stream is owned and closed by this object.</summary>
         public static PdfDoc FromStream(Stream stream)
         {
-            if (stream.Length > uint.MaxValue) { stream.Dispose(); throw new PdfLoadException(PdfErrorKind.TooLarge); }
+            if (stream == null) throw new ArgumentNullException(nameof(stream));
             var d = new PdfDoc { _stream = stream };
-            byte[] chunk = new byte[64 * 1024];
-            d._callback = (param, position, buffer, size) =>
+            try
             {
-                try
+                if (!stream.CanSeek || !stream.CanRead) throw new PdfLoadException(PdfErrorKind.File);
+                long length = stream.Length;
+                if (length <= 0) throw new PdfLoadException(PdfErrorKind.Format);
+                if (length > uint.MaxValue) throw new PdfLoadException(PdfErrorKind.TooLarge);
+                byte[] chunk = new byte[64 * 1024];
+                d._readChunk = chunk;
+                d._callback = (param, position, buffer, size) =>
                 {
-                    stream.Position = position;
-                    uint done = 0;
-                    while (done < size)
+                    try
                     {
-                        int n = stream.Read(chunk, 0, (int)Math.Min((uint)chunk.Length, size - done));
-                        if (n <= 0) return 0;
-                        Marshal.Copy(chunk, 0, IntPtr.Add(buffer, (int)done), n);
-                        done += (uint)n;
+                        if ((ulong)position + size > (ulong)length) return 0;
+                        stream.Position = position;
+                        ulong done = 0;
+                        while (done < size)
+                        {
+                            int n = stream.Read(chunk, 0, (int)Math.Min((ulong)chunk.Length, size - done));
+                            if (n <= 0) return 0;
+                            Marshal.Copy(chunk, 0, new IntPtr(buffer.ToInt64() + (long)done), n);
+                            done += (uint)n;
+                        }
+                        return 1;
                     }
-                    return 1;
-                }
-                catch { return 0; }
-            };
-            var fa = new PdfiumNative.FPDF_FILEACCESS
-            {
-                FileLen = checked((uint)stream.Length),
-                GetBlock = Marshal.GetFunctionPointerForDelegate(d._callback),
-                Param = IntPtr.Zero,
-            };
-            d._fileAccess = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(PdfiumNative.FPDF_FILEACCESS)));
-            Marshal.StructureToPtr(fa, d._fileAccess, false);
-            d.Handle = PdfiumNative.FPDF_LoadCustomDocument(d._fileAccess, null);
-            if (d.Handle == IntPtr.Zero) { uint e = PdfiumNative.FPDF_GetLastError(); d.Dispose(); throw new PdfLoadException(PdfLoadException.FromPdfiumError(e)); }
-            return d;
+                    catch { return 0; }
+                };
+                var fa = new PdfiumNative.FPDF_FILEACCESS
+                {
+                    FileLen = checked((uint)length),
+                    GetBlock = Marshal.GetFunctionPointerForDelegate(d._callback),
+                    Param = IntPtr.Zero,
+                };
+                d._fileAccess = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(PdfiumNative.FPDF_FILEACCESS)));
+                Marshal.StructureToPtr(fa, d._fileAccess, false);
+                d.Handle = PdfiumNative.FPDF_LoadCustomDocument(d._fileAccess, null);
+                if (d.Handle == IntPtr.Zero) { uint e = PdfiumNative.FPDF_GetLastError(); throw new PdfLoadException(PdfLoadException.FromPdfiumError(e)); }
+                return d;
+            }
+            catch { d.Dispose(); throw; }
         }
 
-        public PdfPage LoadPage(int index) => new PdfPage(this, index);
+        public PdfPage LoadPage(int index) { EnsureOpen(); return new PdfPage(this, index); }
 
         public void SaveTo(Stream output, uint flags)
         {
+            EnsureOpen();
+            if (output == null) throw new ArgumentNullException(nameof(output));
             byte[] chunk = new byte[64 * 1024];
             Exception? error = null;
             PdfiumNative.WriteBlockCallback cb = (self, data, size) =>
             {
                 try
                 {
-                    uint done = 0;
+                    ulong done = 0;
                     while (done < size)
                     {
-                        int n = (int)Math.Min((uint)chunk.Length, size - done);
-                        Marshal.Copy(IntPtr.Add(data, (int)done), chunk, 0, n);
+                        int n = (int)Math.Min((ulong)chunk.Length, size - done);
+                        Marshal.Copy(new IntPtr(data.ToInt64() + (long)done), chunk, 0, n);
                         output.Write(chunk, 0, n);
                         done += (uint)n;
                     }
@@ -107,10 +134,17 @@ namespace Kuronuri.Core.Pdfium
                 }
                 catch (Exception e) { error = e; return 0; }
             };
-            var fw = new PdfiumNative.FPDF_FILEWRITE { Version = 1, WriteBlock = Marshal.GetFunctionPointerForDelegate(cb) };
-            bool ok = PdfiumNative.FPDF_SaveAsCopy(Handle, ref fw, flags);
-            GC.KeepAlive(cb);
-            Array.Clear(chunk, 0, chunk.Length);
+            bool ok;
+            try
+            {
+                var fw = new PdfiumNative.FPDF_FILEWRITE { Version = 1, WriteBlock = Marshal.GetFunctionPointerForDelegate(cb) };
+                ok = PdfiumNative.FPDF_SaveAsCopy(Handle, ref fw, flags);
+            }
+            finally
+            {
+                GC.KeepAlive(cb);
+                Array.Clear(chunk, 0, chunk.Length);
+            }
             if (error != null) throw new IOException("write failed", error);
             if (!ok) throw new InvalidOperationException("FPDF_SaveAsCopy failed");
         }
@@ -120,6 +154,7 @@ namespace Kuronuri.Core.Pdfium
             if (Handle != IntPtr.Zero) { PdfiumNative.FPDF_CloseDocument(Handle); Handle = IntPtr.Zero; }
             if (_pin.IsAllocated) _pin.Free();
             if (_clearOnDispose != null) { Array.Clear(_clearOnDispose, 0, _clearOnDispose.Length); _clearOnDispose = null; }
+            if (_readChunk != null) { Array.Clear(_readChunk, 0, _readChunk.Length); _readChunk = null; }
             if (_fileAccess != IntPtr.Zero) { Marshal.FreeHGlobal(_fileAccess); _fileAccess = IntPtr.Zero; }
             _stream?.Dispose(); _stream = null;
             _callback = null;

@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Kuronuri.Core.Pdfium;
 
@@ -12,12 +13,14 @@ namespace Kuronuri.Core.Rendering
 
         public void Ensure(long bytes)
         {
+            if (bytes <= 0) throw new ArgumentOutOfRangeException(nameof(bytes), "buffer size must be positive");
             if (bytes <= Capacity) return;
             Release();
             Ptr = Marshal.AllocHGlobal(new IntPtr(bytes));
             Capacity = bytes;
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.NoOptimization)]
         public void Clear()
         {
             if (Ptr == IntPtr.Zero) return;
@@ -32,7 +35,13 @@ namespace Kuronuri.Core.Rendering
             Clear(); Marshal.FreeHGlobal(Ptr); Ptr = IntPtr.Zero; Capacity = 0;
         }
 
-        public void Dispose() => Release();
+        public void Dispose()
+        {
+            Release();
+            GC.SuppressFinalize(this);
+        }
+
+        ~NativeBuffer() => Release();
     }
 
     public static class PageRenderer
@@ -50,21 +59,31 @@ namespace Kuronuri.Core.Rendering
         public static void PixelSize(double wd, double hd, double dpi, long maxPixels, out int wpx, out int hpx, out double effectiveDpi,
             int maxSide = int.MaxValue)
         {
+            if (double.IsNaN(wd) || double.IsInfinity(wd) || wd <= 0) throw new ArgumentOutOfRangeException(nameof(wd));
+            if (double.IsNaN(hd) || double.IsInfinity(hd) || hd <= 0) throw new ArgumentOutOfRangeException(nameof(hd));
+            if (double.IsNaN(dpi) || double.IsInfinity(dpi) || dpi <= 0) throw new ArgumentOutOfRangeException(nameof(dpi));
+            if (maxPixels <= 0) throw new ArgumentOutOfRangeException(nameof(maxPixels));
+            if (maxSide <= 0) throw new ArgumentOutOfRangeException(nameof(maxSide));
+
             double scale = dpi / 72.0;
-            wpx = Math.Max(1, (int)Math.Ceiling(wd * scale - 1e-6));
-            hpx = Math.Max(1, (int)Math.Ceiling(hd * scale - 1e-6));
-            if ((long)wpx * hpx > maxPixels)
+            // Compute in double first so extreme MediaBox / DPI values cannot overflow int before clamping.
+            double dw = Math.Max(1.0, Math.Ceiling(wd * scale - 1e-6));
+            double dh = Math.Max(1.0, Math.Ceiling(hd * scale - 1e-6));
+            if (dw * dh > maxPixels)
             {
-                scale *= Math.Sqrt((double)maxPixels / ((double)wpx * hpx));
-                wpx = Math.Max(1, (int)Math.Floor(wd * scale));
-                hpx = Math.Max(1, (int)Math.Floor(hd * scale));
+                scale *= Math.Sqrt((double)maxPixels / (dw * dh));
+                dw = Math.Max(1.0, Math.Floor(wd * scale));
+                dh = Math.Max(1.0, Math.Floor(hd * scale));
             }
-            if (wpx > maxSide || hpx > maxSide)
+            double sideCap = Math.Min((double)maxSide, int.MaxValue / 4.0);
+            if (dw > sideCap || dh > sideCap)
             {
-                scale *= (double)maxSide / Math.Max(wpx, hpx);
-                wpx = Math.Max(1, Math.Min(maxSide, (int)Math.Floor(wd * scale)));
-                hpx = Math.Max(1, Math.Min(maxSide, (int)Math.Floor(hd * scale)));
+                scale *= sideCap / Math.Max(dw, dh);
+                dw = Math.Max(1.0, Math.Min(sideCap, Math.Floor(wd * scale)));
+                dh = Math.Max(1.0, Math.Min(sideCap, Math.Floor(hd * scale)));
             }
+            wpx = (int)dw;
+            hpx = (int)dh;
             effectiveDpi = scale * 72.0;
         }
 
@@ -79,7 +98,11 @@ namespace Kuronuri.Core.Rendering
         /// </summary>
         public static void RenderRegion(IntPtr page, IntPtr buffer, int fullW, int fullH, int rx, int ry, int rw, int rh, int rotate = 0)
         {
-            IntPtr bmp = PdfiumNative.FPDFBitmap_CreateEx(rw, rh, PdfiumNative.FPDFBitmap_BGRx, buffer, rw * 4);
+            if (page == IntPtr.Zero) throw new ArgumentException("page must not be null", nameof(page));
+            if (buffer == IntPtr.Zero) throw new ArgumentException("buffer must not be null", nameof(buffer));
+            if (fullW <= 0 || fullH <= 0 || rw <= 0 || rh <= 0) throw new ArgumentOutOfRangeException(nameof(rw), "render dimensions must be positive");
+            int stride = checked(rw * 4);
+            IntPtr bmp = PdfiumNative.FPDFBitmap_CreateEx(rw, rh, PdfiumNative.FPDFBitmap_BGRx, buffer, stride);
             if (bmp == IntPtr.Zero) throw new InvalidOperationException("FPDFBitmap_CreateEx failed");
             try
             {
@@ -102,20 +125,33 @@ namespace Kuronuri.Core.Rendering
         public static Raster Render(IntPtr page, double dpi, int rotate = 0)
         {
             var r = new Raster();
-            double wd = PdfiumNative.FPDF_GetPageWidthF(page), hd = PdfiumNative.FPDF_GetPageHeightF(page);
-            (wd, hd) = Geometry.CoordMap.ViewSize(rotate, wd, hd);
-            PageRenderer.PixelSize(wd, hd, dpi, long.MaxValue, out r.W, out r.H, out _);
-            r.Sx = r.W / wd; r.Sy = r.H / hd;
-            r._buf.Ensure((long)r.W * r.H * 4);
-            PageRenderer.RenderFull(page, r._buf.Ptr, r.W, r.H, rotate);
-            return r;
+            try
+            {
+                double wd = PdfiumNative.FPDF_GetPageWidthF(page), hd = PdfiumNative.FPDF_GetPageHeightF(page);
+                (wd, hd) = Geometry.CoordMap.ViewSize(rotate, wd, hd);
+                PageRenderer.PixelSize(wd, hd, dpi, 60_000_000, out r.W, out r.H, out _, PageRenderer.MaxEncodableSide);
+                r.Sx = r.W / wd; r.Sy = r.H / hd;
+                r._buf.Ensure((long)r.W * r.H * 4);
+                PageRenderer.RenderFull(page, r._buf.Ptr, r.W, r.H, rotate);
+                return r;
+            }
+            catch { r.Dispose(); throw; }
         }
 
-        public uint Pixel(int x, int y) => ((uint*)_buf.Ptr)[(long)y * W + x];
+        public uint Pixel(int x, int y)
+        {
+            if (_buf.Ptr == IntPtr.Zero) throw new ObjectDisposedException(nameof(Raster));
+            if (x < 0 || x >= W || y < 0 || y >= H) throw new ArgumentOutOfRangeException(nameof(x));
+            return ((uint*)_buf.Ptr)[(long)y * W + x];
+        }
 
         public void Rgb(double xd, double yd, out int r, out int g, out int b)
         {
-            int x = Math.Min(W - 1, Math.Max(0, (int)(xd * Sx))), y = Math.Min(H - 1, Math.Max(0, (int)(yd * Sy)));
+            if (_buf.Ptr == IntPtr.Zero) throw new ObjectDisposedException(nameof(Raster));
+            double px = double.IsNaN(xd) ? 0 : xd * Sx;
+            double py = double.IsNaN(yd) ? 0 : yd * Sy;
+            int x = px <= 0 ? 0 : px >= W - 1 ? W - 1 : (int)px;
+            int y = py <= 0 ? 0 : py >= H - 1 ? H - 1 : (int)py;
             uint v = ((uint*)_buf.Ptr)[(long)y * W + x];
             b = (int)(v & 0xFF); g = (int)((v >> 8) & 0xFF); r = (int)((v >> 16) & 0xFF);
         }

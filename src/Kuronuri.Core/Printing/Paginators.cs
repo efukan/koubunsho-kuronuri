@@ -44,19 +44,25 @@ namespace Kuronuri.Core.Printing
     {
         public static PrintPlacement Compute(double pageWd, double pageHd, Size paper, PrintFitMode fit = PrintFitMode.ActualOrShrink, bool autoRotate = true)
         {
-            double pw = pageWd * 96 / 72, ph = pageHd * 96 / 72;
-            bool rotate = autoRotate && (pw > ph) != (paper.Width > paper.Height) && Math.Abs(pw - ph) > 0.5;
+            bool validPage = pageWd > 0 && pageHd > 0 && !double.IsNaN(pageWd) && !double.IsInfinity(pageWd) && !double.IsNaN(pageHd) && !double.IsInfinity(pageHd);
+            bool validPaper = !paper.IsEmpty && paper.Width > 0 && paper.Height > 0 && !double.IsNaN(paper.Width) && !double.IsInfinity(paper.Width) && !double.IsNaN(paper.Height) && !double.IsInfinity(paper.Height);
+            double pw = validPage ? pageWd * 96 / 72 : 0;
+            double ph = validPage ? pageHd * 96 / 72 : 0;
+            bool rotate = validPage && validPaper && autoRotate && (pw > ph) != (paper.Width > paper.Height) && Math.Abs(pw - ph) > 0.5;
             double cw = rotate ? ph : pw, ch = rotate ? pw : ph;
             double k = 1;
-            if (cw > 0 && ch > 0 && paper.Width > 0 && paper.Height > 0)
+            double tx = 0, ty = 0;
+            if (validPage && validPaper && cw > 0 && ch > 0)
             {
                 double fitScale = Math.Min(paper.Width / cw, paper.Height / ch);
                 k = fit == PrintFitMode.FitToPaper ? fitScale : Math.Min(1, fitScale);
+                tx = (paper.Width - cw * k) / 2;
+                ty = (paper.Height - ch * k) / 2;
             }
             var g = new TransformGroup();
             if (rotate) { g.Children.Add(new RotateTransform(90)); g.Children.Add(new TranslateTransform(ph, 0)); }
             g.Children.Add(new ScaleTransform(k, k));
-            g.Children.Add(new TranslateTransform((paper.Width - cw * k) / 2, (paper.Height - ch * k) / 2));
+            g.Children.Add(new TranslateTransform(tx, ty));
             g.Freeze();
             return new PrintPlacement(g, pw, ph, k, rotate);
         }
@@ -157,7 +163,7 @@ namespace Kuronuri.Core.Printing
             {
                 if (c >= '\uFF10' && c <= '\uFF19') sb.Append((char)('0' + (c - '\uFF10')));
                 else if (c == '、' || c == '，' || c == ';' || c == '；') sb.Append(',');
-                else if (c == '－' || c == 'ー' || c == '―' || c == '‐' || c == '–' || c == '—' || c == '〜' || c == '~' || c == '～') sb.Append('-');
+                else if (c == '－' || c == 'ー' || c == '―' || c == '‐' || c == '‑' || c == '‒' || c == '–' || c == '—' || c == '−' || c == '〜' || c == '~' || c == '～') sb.Append('-');
                 else if (c == '\u3000') sb.Append(' ');
                 else sb.Append(c);
             }
@@ -166,7 +172,7 @@ namespace Kuronuri.Core.Printing
     }
 
     /// <summary>Base: renders one page bitmap on the PDFium worker (optionally burned) and lays it out on paper.</summary>
-    public abstract class PagePaginator : DocumentPaginator
+    public abstract class PagePaginator : DocumentPaginator, IDisposable
     {
         private readonly PdfiumWorker _worker;
         private readonly PdfDoc _doc;
@@ -227,6 +233,7 @@ namespace Kuronuri.Core.Printing
 
         public override DocumentPage GetPage(int pageNumber)
         {
+            if (pageNumber < 0 || pageNumber >= _pageCount) return DocumentPage.Missing;
             Calls++;
             int planIndex = _pageIndices != null ? _pageIndices[pageNumber] : pageNumber;
             var (bmp, wd, hd) = _worker.Invoke(() =>
@@ -239,7 +246,7 @@ namespace Kuronuri.Core.Printing
                     _buf.Ensure((long)wpx * hpx * 4);
                     PageRenderer.RenderFull(page.Handle, _buf.Ptr, wpx, hpx, op.Rotation);
                     if (!AfterRender(planIndex, _buf.Ptr, wpx, hpx, w, h)) throw new InvalidOperationException("burn verification failed");
-                    var b = BitmapSource.Create(wpx, hpx, 96, 96, PixelFormats.Bgr32, null, _buf.Ptr, checked(wpx * hpx * 4), wpx * 4);   // copies
+                    var b = BitmapSource.Create(wpx, hpx, 96, 96, PixelFormats.Bgr32, null, _buf.Ptr, checked(wpx * hpx * 4), checked(wpx * 4));   // copies
                     b.Freeze();
                     if ((pageNumber + 1) % 8 == 0) { GC.Collect(); GC.WaitForPendingFinalizers(); }
                     return (b, w, h);
@@ -261,7 +268,13 @@ namespace Kuronuri.Core.Printing
         }
 
         /// <summary>Releases (zero-clears) the pixel buffer.</summary>
-        public void Release() => _worker.Invoke(() => _buf.Dispose());
+        public void Release()
+        {
+            try { _worker.Invoke(() => _buf.Dispose()); }
+            catch (ObjectDisposedException) { _buf.Dispose(); }
+        }
+
+        public void Dispose() => Release();
     }
 
     /// <summary>
@@ -367,25 +380,29 @@ namespace Kuronuri.Core.Printing
                 dc.DrawGeometry(LabelBrush, null, note);
                 dc.Pop();
             }
-            if (watermark.Length > 0)
+            if (!string.IsNullOrWhiteSpace(watermark))
             {
                 var wm = TextOutline.Build(watermark, 100, true);
                 Rect wb = wm.Bounds;
-                double scale = 0.85 * Math.Min(wd, hd) / wb.Width;
-                var t = new TransformGroup();
-                t.Children.Add(new TranslateTransform(-(wb.X + wb.Width / 2), -(wb.Y + wb.Height / 2)));
-                t.Children.Add(new ScaleTransform(scale, scale));
-                t.Children.Add(new RotateTransform(-30));
-                t.Children.Add(new TranslateTransform(wd / 2, hd / 2));
-                dc.PushTransform(t);
-                dc.DrawGeometry(WatermarkBrush, null, wm);
-                dc.Pop();
+                if (!wb.IsEmpty && wb.Width > 0 && wb.Height > 0)
+                {
+                    double scale = 0.85 * Math.Min(wd, hd) / wb.Width;
+                    var t = new TransformGroup();
+                    t.Children.Add(new TranslateTransform(-(wb.X + wb.Width / 2), -(wb.Y + wb.Height / 2)));
+                    t.Children.Add(new ScaleTransform(scale, scale));
+                    t.Children.Add(new RotateTransform(-30));
+                    t.Children.Add(new TranslateTransform(wd / 2, hd / 2));
+                    dc.PushTransform(t);
+                    dc.DrawGeometry(WatermarkBrush, null, wm);
+                    dc.Pop();
+                }
             }
         }
 
         public static StreamGeometry StrokeGeometry(StrokeShape st)
         {
             var g = new StreamGeometry();
+            if (st.Points.Count == 0) { g.Freeze(); return g; }
             using (var c = g.Open())
             {
                 c.BeginFigure(new Point(st.Points[0].X, st.Points[0].Y), false, false);
@@ -409,7 +426,7 @@ namespace Kuronuri.Core.Printing
         private readonly bool _defaultReview;
         private readonly RedactionStyle _defaultStyle;
         private readonly NativeBuffer _buf = new NativeBuffer();   // worker thread only
-        private bool _disposed;
+        private int _disposed;
 
         public PrintPreviewRenderer(PdfiumWorker worker, PdfDoc doc)
         {
@@ -436,6 +453,8 @@ namespace Kuronuri.Core.Printing
             double dpi,
             CancellationToken ct)
         {
+            if (Volatile.Read(ref _disposed) != 0)
+                return Task.FromException<(BitmapSource, double, double)>(new ObjectDisposedException(nameof(PrintPreviewRenderer)));
             if (planPageIndex < 0 || planPageIndex >= plan.Pages.Count)
                 throw new ArgumentOutOfRangeException(nameof(planPageIndex));
 
@@ -446,7 +465,7 @@ namespace Kuronuri.Core.Printing
             return _worker.Run(() =>
             {
                 ct.ThrowIfCancellationRequested();
-                if (_disposed) throw new ObjectDisposedException(nameof(PrintPreviewRenderer));
+                if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(PrintPreviewRenderer));
                 var op = plan.Pages[planPageIndex];
                 using (var page = _doc.LoadPage(op.BasePage))
                 {
@@ -459,7 +478,7 @@ namespace Kuronuri.Core.Printing
                         if (Burner.Burn(_buf.Ptr, wpx, hpx, wpx / w, hpx / h, shapes, style) != 0)
                             throw new InvalidOperationException("burn verification failed");
                     }
-                    var b = BitmapSource.Create(wpx, hpx, 96, 96, PixelFormats.Bgr32, null, _buf.Ptr, checked(wpx * hpx * 4), wpx * 4);
+                    var b = BitmapSource.Create(wpx, hpx, 96, 96, PixelFormats.Bgr32, null, _buf.Ptr, checked(wpx * hpx * 4), checked(wpx * 4));
                     b.Freeze();
                     return (b, w, h);
                 }
@@ -468,9 +487,9 @@ namespace Kuronuri.Core.Printing
 
         public void Dispose()
         {
-            if (_disposed) return;
-            _disposed = true;
-            _worker.Invoke(() => _buf.Dispose());
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            try { _worker.Invoke(() => _buf.Dispose()); }
+            catch (ObjectDisposedException) { _buf.Dispose(); }
         }
     }
 }

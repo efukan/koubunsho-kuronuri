@@ -11,6 +11,7 @@ namespace Kuronuri.Core.Export
         /// <summary>True when the page has a meaningful amount of saturated pixels (e.g. a red seal).</summary>
         public static bool DetectColor(IntPtr bgrx, long pixelCount)
         {
+            if (bgrx == IntPtr.Zero || pixelCount <= 0) return false;
             uint* p = (uint*)bgrx;
             long limit = Math.Max(50, pixelCount / 50000), colored = 0;
             for (long i = 0; i < pixelCount; i++)
@@ -27,10 +28,12 @@ namespace Kuronuri.Core.Export
         /// <summary>Encodes with the in-box WIC encoder. Gray pages go through a Gray8 copy held in grayScratch.</summary>
         public static void Encode(IntPtr bgrx, NativeBuffer grayScratch, int w, int h, bool color, int quality, MemoryStream output)
         {
+            if (bgrx == IntPtr.Zero) throw new ArgumentException("buffer must not be null", nameof(bgrx));
+            if (w <= 0 || h <= 0) throw new ArgumentOutOfRangeException(nameof(w));
             BitmapSource src;
             if (color)
             {
-                src = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgr32, null, bgrx, checked(w * h * 4), w * 4);
+                src = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgr32, null, bgrx, checked(w * h * 4), checked(w * 4));
             }
             else
             {
@@ -53,15 +56,22 @@ namespace Kuronuri.Core.Export
         /// <summary>Number of components from the SOF marker (1 = gray, 3 = color), or 0 when not a JPEG.</summary>
         public static int Components(byte[] jpeg, int length)
         {
-            if (length < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8) return 0;
+            if (jpeg == null || length < 4 || length > jpeg.Length || jpeg[0] != 0xFF || jpeg[1] != 0xD8) return 0;
             int i = 2;
-            while (i + 9 < length && jpeg[i] == 0xFF)
+            while (i + 1 < length)
             {
-                int marker = jpeg[i + 1];
-                int seg = (jpeg[i + 2] << 8) | jpeg[i + 3];
+                if (jpeg[i] != 0xFF) return 0;
+                while (i < length && jpeg[i] == 0xFF) i++;
+                if (i >= length) return 0;
+                int marker = jpeg[i++];
+                if (marker == 0xD9 || marker == 0xDA) return 0;   // EOI or SOS before SOF
+                if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+                if (i + 2 > length) return 0;
+                int seg = (jpeg[i] << 8) | jpeg[i + 1];
+                if (seg < 2 || i + seg > length) return 0;
                 bool sof = marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC;
-                if (sof) return jpeg[i + 9];
-                i += 2 + seg;
+                if (sof) return seg >= 8 ? jpeg[i + 7] : 0;
+                i += seg;
             }
             return 0;
         }
@@ -71,17 +81,28 @@ namespace Kuronuri.Core.Export
     /// Lossless alternative to JPEG (zlib over raw Gray8 / RGB24, no predictor). Clean born-digital pages compress
     /// better this way; scanned pages do not, so a cheap probe on sample bands decides whether the full pass is worth it.
     /// </summary>
-    public sealed unsafe class LosslessCodec
+    public sealed unsafe class LosslessCodec : IDisposable
     {
         private byte[] _raw = new byte[0];
 
         /// <returns>zlib data when it is smaller than the JPEG, otherwise null.</returns>
         public byte[]? TryEncode(IntPtr bgrx, IntPtr gray8, int w, int h, bool color, int jpegBytes)
         {
-            int rowBytes = w * (color ? 3 : 1);
-            long total = (long)rowBytes * h;
+            if (w <= 0 || h <= 0 || bgrx == IntPtr.Zero || (!color && gray8 == IntPtr.Zero)) return null;
+            int rowBytes;
+            long total;
+            try
+            {
+                rowBytes = checked(w * (color ? 3 : 1));
+                total = checked((long)rowBytes * h);
+            }
+            catch (OverflowException) { return null; }
             if (total > int.MaxValue - 64) return null;
-            if (_raw.Length < total) _raw = new byte[total];
+            if (_raw.Length < total)
+            {
+                Array.Clear(_raw, 0, _raw.Length);
+                _raw = new byte[total];
+            }
             fixed (byte* dst = _raw)
             {
                 if (color)
@@ -97,18 +118,36 @@ namespace Kuronuri.Core.Export
             {
                 using (var ms = new MemoryStream())
                 {
-                    using (var ds = new System.IO.Compression.DeflateStream(ms, System.IO.Compression.CompressionLevel.Fastest, true))
-                        for (int k = 0; k < bands; k++)
-                        {
-                            int row = Math.Min(h - bandRows, Math.Max(0, h * (2 * k + 1) / (2 * bands) - bandRows / 2));
-                            ds.Write(_raw, row * rowBytes, bandRows * rowBytes);
-                        }
-                    double estimate = ms.Length * (double)h / (bands * bandRows);
-                    if (estimate >= 0.9 * jpegBytes) return null;
+                    try
+                    {
+                        using (var ds = new System.IO.Compression.DeflateStream(ms, System.IO.Compression.CompressionLevel.Fastest, true))
+                            for (int k = 0; k < bands; k++)
+                            {
+                                int row = (int)Math.Min(h - bandRows, Math.Max(0, (long)h * (2 * k + 1) / (2 * bands) - bandRows / 2));
+                                ds.Write(_raw, row * rowBytes, bandRows * rowBytes);
+                            }
+                        double estimate = ms.Length * (double)h / (bands * bandRows);
+                        if (estimate >= 0.9 * jpegBytes) return null;
+                    }
+                    finally
+                    {
+                        if (ms.TryGetBuffer(out var seg) && seg.Array != null) Array.Clear(seg.Array, 0, seg.Array.Length);
+                    }
                 }
             }
             byte[] z = MiniPdfWriter.ZlibCompress(_raw, 0, (int)total, System.IO.Compression.CompressionLevel.Optimal);
-            return z.Length < jpegBytes ? z : null;
+            if (z.Length < jpegBytes) return z;
+            Array.Clear(z, 0, z.Length);
+            return null;
+        }
+
+        public void Dispose()
+        {
+            if (_raw.Length > 0)
+            {
+                Array.Clear(_raw, 0, _raw.Length);
+                _raw = new byte[0];
+            }
         }
     }
 }
