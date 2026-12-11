@@ -5,6 +5,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Threading;
 using Kuronuri.App.Themes;
+using Kuronuri.Core.Settings;
 
 namespace Kuronuri.App
 {
@@ -111,6 +112,11 @@ namespace Kuronuri.App
 
             bool two = want && !_autoOnePane;
             autoPaneNote.Visibility = _autoOnePane ? Visibility.Visible : Visibility.Collapsed;
+            // Folded: a tab on the left edge brings the original back (ARCHITECTURE §11.1).
+            originalTab.Visibility = two ? Visibility.Collapsed : Visibility.Visible;
+            originalTab.ToolTip = _autoOnePane
+                ? "ウィンドウの幅が足りないため、原本を隠しています。ウィンドウを広げるか、ページ一覧・箇所リストを狭くすると並べて表示できます"
+                : "原本（開いた元のPDF）を左に並べて表示します (F6)";
             if (_shownTwoPanes == two) return;
             if (_shownTwoPanes == true) RememberPaneRatio();
             _shownTwoPanes = two;
@@ -155,8 +161,31 @@ namespace Kuronuri.App
 
         // ------------------------------------------------------------------ command bar
 
+        /// <summary>Standard or large command bar (ARCHITECTURE §11.7). The large one shows every label and wraps instead of hiding them.</summary>
+        private void ApplyLargeBar(bool large)
+        {
+            IconButton.SetLarge(commandBar, large);
+            largeBar.IsChecked = large;
+            brushCaption.Visibility = large ? Visibility.Visible : Visibility.Collapsed;
+            brushBtn.MinWidth = large ? 96 : 78;
+            brushBtn.MinHeight = large ? 54 : 0;
+            if (!IsLoaded) return;
+            MeasureFullBar();
+            UpdateCompactBar();
+        }
+
+        private void LargeBar_Click(object sender, RoutedEventArgs e)
+        {
+            bool large = largeBar.IsChecked == true;
+            _settings.CommandBar = large ? AppSettings.CommandBarLarge : AppSettings.CommandBarStandard;
+            ApplyLargeBar(large);
+            SettingsStore.TrySave(_settingsPath, _settings);   // silently ignored when the folder is not writable
+        }
+
         private void MeasureFullBar()
         {
+            _barFullWidth = 0;
+            if (IconButton.GetLarge(commandBar)) return;   // labels are never hidden in the large bar
             IconButton.SetCompact(commandBar, false);
             commandBar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             _barFullWidth = commandBar.DesiredSize.Width;
@@ -168,6 +197,7 @@ namespace Kuronuri.App
         /// <summary>Hides the button labels (icons and tooltips stay) when the bar does not fit on one row with them.</summary>
         private void UpdateCompactBar()
         {
+            if (IconButton.GetLarge(commandBar)) { if (IconButton.GetCompact(commandBar)) IconButton.SetCompact(commandBar, false); return; }
             if (_barFullWidth <= 0) return;
             double avail = commandBarHost.ActualWidth - commandBarHost.Padding.Left - commandBarHost.Padding.Right - commandBarHost.BorderThickness.Left - commandBarHost.BorderThickness.Right;
             bool compact = avail < _barFullWidth;

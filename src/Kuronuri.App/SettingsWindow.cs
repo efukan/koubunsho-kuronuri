@@ -19,7 +19,7 @@ namespace Kuronuri.App
 
         private readonly ObservableCollection<PresetRow> _rows;
         private readonly DataGrid _grid;
-        private readonly ComboBox _dpi, _printDpi, _style, _theme;
+        private readonly ComboBox _dpi, _printDpi, _style, _theme, _bar;
         private readonly TextBox _quality, _widths;
 
         public AppSettings Result { get; private set; }
@@ -48,6 +48,7 @@ namespace Kuronuri.App
             _printDpi = Combo(AppSettings.PrintDpiChoices.Select(d => d + " dpi").ToArray(), Array.IndexOf(AppSettings.PrintDpiChoices, current.PrintDpi));
             _style = Combo(new[] { "黒塗り", "白塗り+黒枠" }, current.DefaultStyle == "whiteBorder" ? 1 : 0);
             _theme = Combo(new[] { "ライト", "ダーク" }, current.Theme == "dark" ? 1 : 0);
+            _bar = Combo(new[] { "標準", "大きい（文字付き）" }, current.CommandBar == AppSettings.CommandBarLarge ? 1 : 0);
             _quality = new TextBox { Text = current.JpegQuality.ToString(CultureInfo.InvariantCulture), Width = 60, HorizontalAlignment = HorizontalAlignment.Left };
             _widths = new TextBox { Text = string.Join(", ", current.BrushWidthsMm.Select(w => w.ToString("0.#", CultureInfo.InvariantCulture))), Width = 200, HorizontalAlignment = HorizontalAlignment.Left };
 
@@ -60,6 +61,7 @@ namespace Kuronuri.App
             AddRow(form, "手書きの太さ候補（mm, カンマ区切り）", _widths);
             AddRow(form, "印刷の解像度", _printDpi);
             AddRow(form, "画面のテーマ", _theme);
+            AddRow(form, "上のボタンの大きさ", _bar);
 
             var ok = new Button { Content = "OK", Width = 88, IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
             ok.Click += (s, e) => { if (Apply()) DialogResult = true; };
@@ -135,6 +137,7 @@ namespace Kuronuri.App
                 BrushWidthsMm = widths,
                 PrintDpi = AppSettings.PrintDpiChoices[Math.Max(0, _printDpi.SelectedIndex)],
                 Theme = _theme.SelectedIndex == 1 ? "dark" : "light",
+                CommandBar = _bar.SelectedIndex == 1 ? AppSettings.CommandBarLarge : AppSettings.CommandBarStandard,
             }.Normalize();
             return true;
         }

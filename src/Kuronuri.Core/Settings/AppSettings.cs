@@ -24,6 +24,10 @@ namespace Kuronuri.Core.Settings
         [DataMember(Name = "printDpi", Order = 7)] public int PrintDpi = 300;
         [DataMember(Name = "window", Order = 8, EmitDefaultValue = false)] public WindowLayout? Window;
         [DataMember(Name = "theme", Order = 9)] public string Theme = "light";
+        /// <summary>Command bar layout (ARCHITECTURE §11.7): "standard" (icons, some labels) or "large" (bigger icons, every label).</summary>
+        [DataMember(Name = "commandBar", Order = 10)] public string CommandBar = CommandBarStandard;
+
+        public const string CommandBarStandard = "standard", CommandBarLarge = "large";
 
         public static readonly int[] ExportDpiChoices = { 150, 200, 300 };
         public static readonly int[] PrintDpiChoices = { 200, 300 };
@@ -53,6 +57,7 @@ namespace Kuronuri.Core.Settings
             if (!PrintDpiChoices.Contains(PrintDpi)) PrintDpi = d.PrintDpi;
             if (Window != null && !Window.IsUsable()) Window = null;
             if (Theme != "light" && Theme != "dark") Theme = d.Theme;
+            if (CommandBar != CommandBarStandard && CommandBar != CommandBarLarge) CommandBar = d.CommandBar;
             App = "kuronuri"; Schema = 1;
             return this;
         }
@@ -86,6 +91,7 @@ namespace Kuronuri.Core.Settings
             var d = new AppSettings(false);
             App = d.App; Schema = d.Schema; Reasons = d.Reasons; ExportDpi = d.ExportDpi; JpegQuality = d.JpegQuality;
             DefaultStyle = d.DefaultStyle; BrushWidthsMm = d.BrushWidthsMm; PrintDpi = d.PrintDpi; Window = null; Theme = d.Theme;
+            CommandBar = d.CommandBar;
         }
 
         public AppSettings() { }

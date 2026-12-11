@@ -339,6 +339,24 @@ namespace Kuronuri.Core.Tests
         }
 
         [Fact]
+        public void CommandBarLayoutRoundTripsAndDefaultsToStandard()
+        {
+            string dir = TestDir.Make("settings-commandbar");
+            string path = Path.Combine(dir, "settings.json");
+            Assert.Equal(AppSettings.CommandBarStandard, new AppSettings().CommandBar);
+            Assert.True(SettingsStore.TrySave(path, new AppSettings { CommandBar = AppSettings.CommandBarLarge }));
+            Assert.Equal(AppSettings.CommandBarLarge, SettingsStore.Load(path).CommandBar);
+
+            // An older settings.json without "commandBar", and an unknown value: the standard bar.
+            File.WriteAllText(path, "{\"app\":\"kuronuri\",\"theme\":\"dark\"}");
+            Assert.Equal(AppSettings.CommandBarStandard, SettingsStore.Load(path).CommandBar);
+            File.WriteAllText(path, "{\"app\":\"kuronuri\",\"commandBar\":\"huge\"}");
+            Assert.Equal(AppSettings.CommandBarStandard, SettingsStore.Load(path).CommandBar);
+            File.WriteAllText(path, "{\"app\":\"kuronuri\",\"commandBar\":null}");
+            Assert.Equal(AppSettings.CommandBarStandard, SettingsStore.Load(path).CommandBar);
+        }
+
+        [Fact]
         public void WindowLayoutRoundTripsAndInvalidValuesAreDropped()
         {
             string dir = TestDir.Make("settings-window");

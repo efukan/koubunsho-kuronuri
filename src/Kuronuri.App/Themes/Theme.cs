@@ -75,10 +75,21 @@ namespace Kuronuri.App.Themes
         /// <summary>Keeps the label even in compact mode (the main action).</summary>
         public static readonly DependencyProperty KeepLabelProperty = DependencyProperty.Register(nameof(KeepLabel), typeof(bool), typeof(IconButton), new PropertyMetadata(false));
 
+        /// <summary>
+        /// Set on the command bar for the large layout (ARCHITECTURE §11.7): a bigger icon above a label on every button.
+        /// Labels are never hidden in this layout; the bar wraps onto more rows instead. Inherited.
+        /// </summary>
+        public static readonly DependencyProperty LargeProperty = DependencyProperty.RegisterAttached("Large", typeof(bool), typeof(IconButton),
+            new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits | FrameworkPropertyMetadataOptions.AffectsMeasure));
+        /// <summary>Shows only the icon in the standard layout (the label appears in the large layout).</summary>
+        public static readonly DependencyProperty IconOnlyProperty = DependencyProperty.Register(nameof(IconOnly), typeof(bool), typeof(IconButton), new PropertyMetadata(false));
+
         public static bool GetCompact(DependencyObject d) => (bool)d.GetValue(CompactProperty);
         public static void SetCompact(DependencyObject d, bool v) => d.SetValue(CompactProperty, v);
+        public static bool GetLarge(DependencyObject d) => (bool)d.GetValue(LargeProperty);
+        public static void SetLarge(DependencyObject d, bool v) => d.SetValue(LargeProperty, v);
         public bool KeepLabel { get => (bool)GetValue(KeepLabelProperty); set => SetValue(KeepLabelProperty, value); }
-
+        public bool IconOnly { get => (bool)GetValue(IconOnlyProperty); set => SetValue(IconOnlyProperty, value); }
 
         public string Icon { get => (string)GetValue(IconProperty); set => SetValue(IconProperty, value); }
         public string Label { get => (string)GetValue(LabelProperty); set => SetValue(LabelProperty, value); }
@@ -111,7 +122,7 @@ namespace Kuronuri.App.Themes
         }
     }
 
-    /// <summary>Command-bar toggle (radio group): tools and styles.</summary>
+    /// <summary>Command-bar toggle (radio group): the tools. The label is shown only in the large layout (<see cref="IconButton.LargeProperty"/>).</summary>
     public class IconRadio : RadioButton
     {
         public static readonly DependencyProperty IconProperty = DependencyProperty.Register(nameof(Icon), typeof(string), typeof(IconRadio), new PropertyMetadata(""));

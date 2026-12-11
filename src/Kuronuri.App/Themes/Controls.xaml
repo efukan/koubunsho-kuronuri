@@ -99,6 +99,8 @@
   </Style>
 
   <!-- ============================================================ Command bar buttons -->
+  <!-- Standard layout: icon and (for some buttons) a label beside it. Large layout (t:IconButton.Large on the bar, ARCHITECTURE §11.7):
+       a bigger icon above a label on every button. -->
   <Style TargetType="t:IconButton">
     <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
     <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
@@ -112,13 +114,15 @@
         <ControlTemplate TargetType="t:IconButton">
           <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="{StaticResource ControlRadius}" Padding="{TemplateBinding Padding}">
             <StackPanel x:Name="content" Orientation="Horizontal" VerticalAlignment="Center">
-              <TextBlock x:Name="icon" Text="{TemplateBinding Icon}" FontFamily="{StaticResource IconFont}" FontSize="16" VerticalAlignment="Center" />
-              <TextBlock x:Name="label" Text="{TemplateBinding Label}" Margin="7,0,0,0" VerticalAlignment="Center" />
-              <TextBlock x:Name="chevron" Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="9" Margin="6,2,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
+              <TextBlock x:Name="icon" Text="{TemplateBinding Icon}" FontFamily="{StaticResource IconFont}" FontSize="16" VerticalAlignment="Center" HorizontalAlignment="Center" />
+              <StackPanel x:Name="caption" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <TextBlock x:Name="label" Text="{TemplateBinding Label}" Margin="7,0,0,0" VerticalAlignment="Center" />
+                <TextBlock x:Name="chevron" Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="9" Margin="6,2,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
+              </StackPanel>
             </StackPanel>
           </Border>
           <ControlTemplate.Triggers>
-            <Trigger Property="Label" Value=""><Setter TargetName="label" Property="Visibility" Value="Collapsed" /></Trigger>
+            <Trigger Property="IconOnly" Value="True"><Setter TargetName="label" Property="Visibility" Value="Collapsed" /></Trigger>
             <MultiTrigger>
               <MultiTrigger.Conditions>
                 <Condition Property="t:IconButton.Compact" Value="True" />
@@ -126,6 +130,19 @@
               </MultiTrigger.Conditions>
               <Setter TargetName="label" Property="Visibility" Value="Collapsed" />
             </MultiTrigger>
+            <Trigger Property="t:IconButton.Large" Value="True">
+              <Setter Property="Padding" Value="6,4" />
+              <Setter Property="MinWidth" Value="52" />
+              <Setter Property="MinHeight" Value="54" />
+              <Setter TargetName="content" Property="Orientation" Value="Vertical" />
+              <Setter TargetName="icon" Property="FontSize" Value="20" />
+              <Setter TargetName="caption" Property="Margin" Value="0,4,0,0" />
+              <Setter TargetName="label" Property="Margin" Value="0" />
+              <Setter TargetName="label" Property="FontSize" Value="12" />
+              <Setter TargetName="label" Property="Visibility" Value="Visible" />
+              <Setter TargetName="chevron" Property="Margin" Value="3,1,0,0" />
+            </Trigger>
+            <Trigger Property="Label" Value=""><Setter TargetName="label" Property="Visibility" Value="Collapsed" /></Trigger>
             <Trigger Property="IsDropDown" Value="True"><Setter TargetName="chevron" Property="Visibility" Value="Visible" /></Trigger>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Background" Value="{DynamicResource Bg.Subtle.Hover}" /></Trigger>
             <Trigger Property="IsPressed" Value="True"><Setter TargetName="bd" Property="Background" Value="{DynamicResource Bg.Subtle.Pressed}" /></Trigger>
@@ -148,14 +165,25 @@
         <ControlTemplate TargetType="t:IconRadio">
           <Grid>
             <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="{StaticResource ControlRadius}" Padding="{TemplateBinding Padding}">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock x:Name="icon" Text="{TemplateBinding Icon}" FontFamily="{StaticResource IconFont}" FontSize="16" VerticalAlignment="Center" />
-                <TextBlock x:Name="label" Text="{TemplateBinding Label}" Margin="7,0,0,0" VerticalAlignment="Center" />
+              <StackPanel x:Name="content" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="icon" Text="{TemplateBinding Icon}" FontFamily="{StaticResource IconFont}" FontSize="16" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                <TextBlock x:Name="label" Text="{TemplateBinding Label}" Margin="7,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed" />
               </StackPanel>
             </Border>
             <Border x:Name="pill" Width="16" Height="3" CornerRadius="1.5" Background="{DynamicResource Accent}" VerticalAlignment="Bottom" Margin="0,0,0,1" Visibility="Collapsed" />
           </Grid>
           <ControlTemplate.Triggers>
+            <Trigger Property="t:IconButton.Large" Value="True">
+              <Setter Property="Padding" Value="6,4" />
+              <Setter Property="MinWidth" Value="52" />
+              <Setter Property="MinHeight" Value="54" />
+              <Setter TargetName="content" Property="Orientation" Value="Vertical" />
+              <Setter TargetName="icon" Property="FontSize" Value="20" />
+              <Setter TargetName="label" Property="Margin" Value="0,4,0,0" />
+              <Setter TargetName="label" Property="FontSize" Value="12" />
+              <Setter TargetName="label" Property="Visibility" Value="Visible" />
+              <Setter TargetName="pill" Property="Width" Value="20" />
+            </Trigger>
             <Trigger Property="Label" Value=""><Setter TargetName="label" Property="Visibility" Value="Collapsed" /></Trigger>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Background" Value="{DynamicResource Bg.Subtle.Hover}" /></Trigger>
             <Trigger Property="IsChecked" Value="True">
@@ -176,6 +204,9 @@
     <Setter Property="Margin" Value="4,0" />
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="Background" Value="{DynamicResource Stroke.Divider}" />
+    <Style.Triggers>
+      <Trigger Property="t:IconButton.Large" Value="True"><Setter Property="Height" Value="40" /><Setter Property="Margin" Value="6,0" /></Trigger>
+    </Style.Triggers>
   </Style>
 
   <!-- ============================================================ TextBox -->

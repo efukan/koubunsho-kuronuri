@@ -84,6 +84,7 @@ namespace Kuronuri.Core.Tests
             Assert.Equal(builtIn.JpegQuality, fromFile.JpegQuality);
             Assert.Equal(builtIn.DefaultStyle, fromFile.DefaultStyle);
             Assert.Equal(builtIn.Theme, fromFile.Theme);
+            Assert.Equal(builtIn.CommandBar, fromFile.CommandBar);
             Assert.Equal(builtIn.BrushWidthsMm, fromFile.BrushWidthsMm);
             Assert.Equal(builtIn.Reasons.Select(r => (r.Code, r.Label)), fromFile.Reasons.Select(r => (r.Code, r.Label)));
             Assert.Null(fromFile.Window);

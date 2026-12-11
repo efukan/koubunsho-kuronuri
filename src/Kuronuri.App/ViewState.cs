@@ -64,7 +64,7 @@ namespace Kuronuri.App
         public double MaxScrollX => Math.Max(0, DocW - ViewportW);
         public double MaxScrollY => Math.Max(0, DocH - ViewportH);
 
-        /// <summary>Space held: overlays are drawn at 25% opacity.</summary>
+        /// <summary>Q held (peek): overlays are drawn at 25% opacity.</summary>
         public bool Peek { get => _peek; set { if (_peek == value) return; _peek = value; Raise(); } }
 
         // ------------------------------------------------------------------ layout

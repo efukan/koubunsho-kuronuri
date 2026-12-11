@@ -66,7 +66,8 @@ namespace Kuronuri.App
 
             PreviewKeyDown += Window_PreviewKeyDown;
             PreviewKeyUp += Window_PreviewKeyUp;
-            Deactivated += (s, e) => { _view.Peek = false; };
+            Deactivated += (s, e) => { _view.Peek = false; EndSpringHand(); };
+            PreviewMouseDown += (s, e) => { if (_springHand) _springUsed = true; };
             Closing += Window_Closing;
             ApplySettingsToUi();
             styleBlack.IsChecked = _settings.Style == RedactionStyle.Black;
@@ -79,7 +80,8 @@ namespace Kuronuri.App
 
         public DocumentSession? Session => _session;
         public ViewState View => _view;
-        public Tool Tool => _tool;
+        /// <summary>The tool in effect: the hand while H is held (ARCHITECTURE §11.2), otherwise the chosen tool.</summary>
+        public Tool Tool => _springHand ? Tool.Hand : _tool;
         public double BrushPt => _brushPt;
         public Reason? CurrentReason => _currentReason;
         public Guid? HighlightId => _highlight;
@@ -135,6 +137,7 @@ namespace Kuronuri.App
                 FillReasonCombo(currentReasonCombo);
                 currentReasonCombo.SelectedIndex = IndexOfPreset(_currentReason);
                 FillReasonCombo(reasonEditCombo);
+                ApplyLargeBar(_settings.CommandBar == AppSettings.CommandBarLarge);
             }
             finally { _syncing = false; }
             UpdateReasonEditor();
@@ -246,6 +249,7 @@ namespace Kuronuri.App
         private void SetTool(Tool tool)
         {
             rightCanvas.CancelDrag();
+            _springHand = false;
             _tool = tool;
             _session?.Grouper.Close();
             var target = tool switch { Tool.Select => toolSelect, Tool.Rect => toolRect, Tool.Text => toolText, Tool.Freehand => toolFree, Tool.Eraser => toolEraser, _ => toolHand };
@@ -278,7 +282,14 @@ namespace Kuronuri.App
             UpdatePanes();
         }
 
-        private void TogglePanes_Executed(object sender, ExecutedRoutedEventArgs e)
+        private void TogglePanes_Executed(object sender, ExecutedRoutedEventArgs e) => ToggleOriginal();
+
+        private void OriginalTab_Click(object sender, RoutedEventArgs e) => ToggleOriginal();
+
+        private void OriginalClose_Click(object sender, RoutedEventArgs e) => twoPane.IsChecked = false;
+
+        /// <summary>Shows or folds the original pane (F6, the tab on the left edge, the close button, ARCHITECTURE §11.1).</summary>
+        private void ToggleOriginal()
         {
             if (twoPane.IsChecked == true && _autoOnePane)
             {
@@ -312,10 +323,18 @@ namespace Kuronuri.App
             if (_busy) return;
             if (IsTextInput(Keyboard.FocusedElement)) return;
             var mods = Keyboard.Modifiers;
-            Key key = e.Key == Key.System ? e.SystemKey : e.Key;
-            if (key == Key.Space && mods == ModifierKeys.None)
+            Key key = KeyOf(e);
+            // Q held: see through the redactions (also in the middle of a drag, e.g. while resizing over text).
+            if (key == Key.Q && mods == ModifierKeys.None)
             {
                 if (_session != null) _view.Peek = true;
+                e.Handled = true;
+                return;
+            }
+            // Space held: the hand for a moment (ARCHITECTURE §11.2). Handled even when unused, so a focused button is not pressed.
+            if (key == Key.Space && mods == ModifierKeys.None)
+            {
+                if (!e.IsRepeat && _session != null && !rightCanvas.IsDragging && !leftCanvas.IsDragging) BeginSpringHand(Key.Space);
                 e.Handled = true;
                 return;
             }
@@ -356,7 +375,7 @@ namespace Kuronuri.App
                 return;
             switch (key)
             {
-                case Key.H: SetTool(Tool.Hand); break;
+                case Key.H: if (!e.IsRepeat) BeginSpringHand(Key.H); break;
                 case Key.V: SetTool(Tool.Select); break;
                 case Key.R: SetTool(Tool.Rect); break;
                 case Key.B: SetTool(Tool.Freehand); break;
@@ -381,7 +400,51 @@ namespace Kuronuri.App
 
         private void Window_PreviewKeyUp(object sender, KeyEventArgs e)
         {
-            if (e.Key == Key.Space) { _view.Peek = false; if (!IsTextInput(Keyboard.FocusedElement)) e.Handled = true; }
+            Key key = KeyOf(e);
+            if (key == Key.Q) { _view.Peek = false; if (!IsTextInput(Keyboard.FocusedElement)) e.Handled = true; }
+            else if (key == Key.Space)
+            {
+                if (_springHand && _springKey == Key.Space) EndSpringHand();
+                if (!IsTextInput(Keyboard.FocusedElement)) e.Handled = true;
+            }
+            else if (key == Key.H && _springHand && _springKey == Key.H) { EndSpringHand(); e.Handled = true; }
+        }
+
+        /// <summary>The key pressed, also when it arrives as Alt (System) or through the IME (ImeProcessed).</summary>
+        private static Key KeyOf(KeyEventArgs e) =>
+            e.Key == Key.System ? e.SystemKey : e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
+
+        // ------------------------------------------------------------------ holding Space (or H): the hand for a moment (ARCHITECTURE §11.2)
+
+        private bool _springHand;   // Space / H is held: the hand is in effect, _tool is what comes back
+        private Key _springKey;     // the key holding it
+        private bool _springUsed;   // a mouse button was pressed meanwhile
+
+        /// <summary>
+        /// Space or H pressed: the hand takes over at once, and the chosen tool comes back on release. A tap of H
+        /// without a mouse press keeps the hand chosen (the plain H shortcut); Space never changes the chosen tool.
+        /// </summary>
+        private void BeginSpringHand(Key key)
+        {
+            if (_springHand) return;
+            if (_tool == Tool.Hand) { if (key == Key.H) SetTool(Tool.Hand); return; }
+            _springHand = true;
+            _springKey = key;
+            _springUsed = false;
+            stHint.Text = "てのひら: ドラッグで表示位置を動かします。" + (key == Key.Space ? "Space" : "H") + " を離すと元のツールに戻ります";
+            leftCanvas.RefreshPointer();
+            rightCanvas.RefreshPointer();
+        }
+
+        private void EndSpringHand()
+        {
+            if (!_springHand) return;
+            bool keepHand = _springKey == Key.H && !_springUsed && IsActive;   // a tap of H: switch to the hand as before
+            _springHand = false;
+            if (keepHand) { SetTool(Tool.Hand); return; }
+            stHint.Text = ToolHint(_tool);
+            leftCanvas.RefreshPointer();
+            rightCanvas.RefreshPointer();
         }
 
         // ================================================================== open

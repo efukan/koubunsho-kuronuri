@@ -92,23 +92,26 @@
         </StackPanel>
         <Border Style="{StaticResource BarSeparator}" />
         <StackPanel Orientation="Horizontal" Margin="0,2">
-          <t:IconButton Icon="&#xE7A7;" Command="local:Cmd.Undo" ToolTip="元に戻す (Ctrl+Z)" />
-          <t:IconButton Icon="&#xE7A6;" Command="local:Cmd.Redo" ToolTip="やり直し (Ctrl+Y)" />
+          <t:IconButton Icon="&#xE7A7;" Label="元に戻す" IconOnly="True" Command="local:Cmd.Undo" ToolTip="元に戻す (Ctrl+Z)" />
+          <t:IconButton Icon="&#xE7A6;" Label="やり直し" IconOnly="True" Command="local:Cmd.Redo" ToolTip="やり直し (Ctrl+Y)" />
         </StackPanel>
         <Border Style="{StaticResource BarSeparator}" />
         <StackPanel Orientation="Horizontal" Margin="0,2">
-          <t:IconRadio x:Name="toolHand" Icon="&#xE815;" GroupName="tool" IsChecked="True" Checked="Tool_Checked" Tag="Hand" ToolTip="てのひら (H): ドラッグで表示位置を動かす（黒塗りは変えない）" />
-          <t:IconRadio x:Name="toolSelect" Icon="&#xE8B0;" GroupName="tool" Checked="Tool_Checked" Tag="Select" ToolTip="選択 (V): 箇所をクリックで選び、ドラッグで移動・大きさ変更" />
-          <t:IconRadio x:Name="toolRect" Icon="&#xE739;" GroupName="tool" Checked="Tool_Checked" Tag="Rect" ToolTip="矩形 (R): ドラッグして四角く黒塗り" />
-          <t:IconRadio x:Name="toolText" Icon="&#xE8D2;" GroupName="tool" Checked="Tool_Checked" Tag="Text" ToolTip="文字 (T): 文字の上をドラッグすると、その文字を行ごとに覆います" />
-          <t:IconRadio x:Name="toolFree" Icon="&#xE76D;" GroupName="tool" Checked="Tool_Checked" Tag="Freehand" ToolTip="手書き (B): なぞって黒塗り（近くの線は1つの箇所にまとまります）" />
-          <t:IconRadio x:Name="toolEraser" Icon="&#xECC9;" GroupName="tool" Checked="Tool_Checked" Tag="Eraser" ToolTip="図形を削除 (E): クリックした黒塗りの図形を1つまるごと削除（ポインタを重ねると消える図形が赤く表示されます）" />
+          <t:IconRadio x:Name="toolHand" Label="てのひら" Icon="&#xE815;" GroupName="tool" IsChecked="True" Checked="Tool_Checked" Tag="Hand" ToolTip="てのひら (H): ドラッグで表示位置を動かす（黒塗りは変えない）。ほかのツールの時も Space（または H）を押している間だけてのひらになります" />
+          <t:IconRadio x:Name="toolSelect" Label="選択" Icon="&#xE8B0;" GroupName="tool" Checked="Tool_Checked" Tag="Select" ToolTip="選択 (V): 箇所をクリックで選び、ドラッグで移動・大きさ変更" />
+          <t:IconRadio x:Name="toolRect" Label="矩形" Icon="&#xE739;" GroupName="tool" Checked="Tool_Checked" Tag="Rect" ToolTip="矩形 (R): ドラッグして四角く黒塗り" />
+          <t:IconRadio x:Name="toolText" Label="文字" Icon="&#xE8D2;" GroupName="tool" Checked="Tool_Checked" Tag="Text" ToolTip="文字 (T): 文字の上をドラッグすると、その文字を行ごとに覆います" />
+          <t:IconRadio x:Name="toolFree" Label="手書き" Icon="&#xE76D;" GroupName="tool" Checked="Tool_Checked" Tag="Freehand" ToolTip="手書き (B): なぞって黒塗り（近くの線は1つの箇所にまとまります）" />
+          <t:IconRadio x:Name="toolEraser" Label="図形を削除" Icon="&#xECC9;" GroupName="tool" Checked="Tool_Checked" Tag="Eraser" ToolTip="図形を削除 (E): クリックした黒塗りの図形を1つまるごと削除（ポインタを重ねると消える図形が赤く表示されます）" />
           <Button x:Name="brushBtn" MinWidth="78" Margin="6,0,0,0" VerticalAlignment="Center" Padding="8,4"
                   Click="BrushBtn_Click" ToolTip="手書きの太さ ( [ / ] または手書き中に Alt+ホイール ): クリックで自由に調整">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <StackPanel VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
               <Ellipse x:Name="brushDot" Width="8" Height="8" Fill="{DynamicResource Text.Primary}" Margin="0,0,6,0" VerticalAlignment="Center" />
               <TextBlock x:Name="brushText" Text="4 mm" VerticalAlignment="Center" />
               <TextBlock Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="9" Margin="6,2,0,0" VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBlock x:Name="brushCaption" Text="手書きの太さ" FontSize="12" HorizontalAlignment="Center" Margin="0,4,0,0" Visibility="Collapsed" />
             </StackPanel>
           </Button>
           <Popup x:Name="brushPopup" PlacementTarget="{Binding ElementName=brushBtn}" Placement="Bottom" VerticalOffset="2"
@@ -142,10 +145,10 @@
         </StackPanel>
         <Border Style="{StaticResource BarSeparator}" />
         <StackPanel Orientation="Horizontal" Margin="0,2">
-          <t:IconButton Icon="&#xE71B;" Command="local:Cmd.Merge" ToolTip="結合 (Ctrl+G): 同じページの複数の箇所を1つにまとめます" />
-          <t:IconButton Icon="&#xE8C6;" Command="local:Cmd.Split" ToolTip="分割 (Ctrl+Shift+G): 1つの箇所を図形ごとに分けます" />
-          <t:IconButton Icon="&#xE74D;" Command="local:Cmd.Delete" ToolTip="削除 (Delete): 選んだ箇所を消す" />
-          <t:IconButton Icon="&#xE7BA;" Command="local:Cmd.NextUnset" ToolTip="次の未設定 (F8): 理由が設定されていない箇所へ順に移動（Shift+F8 で前へ）" />
+          <t:IconButton Icon="&#xE71B;" Label="結合" IconOnly="True" Command="local:Cmd.Merge" ToolTip="結合 (Ctrl+G): 同じページの複数の箇所を1つにまとめます" />
+          <t:IconButton Icon="&#xE8C6;" Label="分割" IconOnly="True" Command="local:Cmd.Split" ToolTip="分割 (Ctrl+Shift+G): 1つの箇所を図形ごとに分けます" />
+          <t:IconButton Icon="&#xE74D;" Label="削除" IconOnly="True" Command="local:Cmd.Delete" ToolTip="削除 (Delete): 選んだ箇所を消す" />
+          <t:IconButton Icon="&#xE7BA;" Label="次の未設定" IconOnly="True" Command="local:Cmd.NextUnset" ToolTip="次の未設定 (F8): 理由が設定されていない箇所へ順に移動（Shift+F8 で前へ）" />
           <t:IconButton Icon="&#xE721;" Label="検索" Command="local:Cmd.Find" ToolTip="語句や電話番号などを検索して、まとめて黒塗りにします (Ctrl+F)" />
         </StackPanel>
         <Border Style="{StaticResource BarSeparator}" />
@@ -178,13 +181,16 @@
           <t:IconButton Icon="&#xE890;" Label="表示" IsDropDown="True" ToolTip="表示の切り替え">
             <t:IconButton.ContextMenu>
               <ContextMenu>
-                <MenuItem x:Name="twoPane" Header="2画面で表示（原本と並べる）" IsCheckable="True" IsChecked="True" Checked="Panes_Checked" Unchecked="Panes_Checked" InputGestureText="F6" />
+                <MenuItem x:Name="twoPane" Header="原本を並べて表示" IsCheckable="True" Checked="Panes_Checked" Unchecked="Panes_Checked" InputGestureText="F6"
+                          ToolTip="ページ表示の左の「原本」のつまみをクリックしても、開いたり閉じたりできます" />
                 <MenuItem x:Name="originalSameZoom" Header="原本を同じ倍率で表示" IsCheckable="True" Checked="OriginalSameZoom_Changed" Unchecked="OriginalSameZoom_Changed"
                           ToolTip="オン: 原本側が狭くても縮小せず、プレビューと同じ文字の大きさで中央の部分を表示します。オフ: プレビューと同じ範囲を縮小して表示します" />
                 <MenuItem x:Name="showThumbs" Header="ページ一覧" IsCheckable="True" IsChecked="True" Checked="Panels_Changed" Unchecked="Panels_Changed" />
                 <MenuItem x:Name="showList" Header="箇所リスト・検索" IsCheckable="True" IsChecked="True" Checked="Panels_Changed" Unchecked="Panels_Changed" />
                 <MenuItem x:Name="continuousPages" Header="ページを続けて表示" IsCheckable="True" IsChecked="True" Checked="Continuous_Changed" Unchecked="Continuous_Changed"
                           ToolTip="オン: ページを縦に続けて並べ、スクロールでそのまま次のページへ進みます。オフ: 1ページずつ表示し、ページの端でさらにスクロールすると次のページへ移ります" />
+                <MenuItem x:Name="largeBar" Header="大きいボタンで表示（文字付き）" IsCheckable="True" Click="LargeBar_Click"
+                          ToolTip="オン: 上のボタンを大きくし、すべてのボタンに名前を表示します。オフ: アイコン中心の小さいボタンで表示します" />
                 <Separator />
                 <MenuItem Header="拡大" Command="local:Cmd.ZoomIn" InputGestureText="Ctrl++" />
                 <MenuItem Header="縮小" Command="local:Cmd.ZoomOut" InputGestureText="Ctrl+-" />
@@ -199,8 +205,8 @@
               </ContextMenu>
             </t:IconButton.ContextMenu>
           </t:IconButton>
-          <t:IconButton Icon="&#xE713;" Command="local:Cmd.Settings" ToolTip="設定" />
-          <t:IconButton Icon="&#xE897;" Command="local:Cmd.Help" ToolTip="使い方 (F1)" />
+          <t:IconButton Icon="&#xE713;" Label="設定" IconOnly="True" Command="local:Cmd.Settings" ToolTip="設定" />
+          <t:IconButton Icon="&#xE897;" Label="使い方" IconOnly="True" Command="local:Cmd.Help" ToolTip="使い方 (F1)" />
         </StackPanel>
       </WrapPanel>
     </Border>
@@ -243,6 +249,7 @@
       <Grid.ColumnDefinitions>
         <ColumnDefinition x:Name="colThumbs" Width="160" MinWidth="100" />
         <ColumnDefinition x:Name="colSplit1" Width="4" />
+        <ColumnDefinition x:Name="colOrigTab" Width="Auto" />
         <ColumnDefinition x:Name="colLeft" Width="*" MinWidth="200" />
         <ColumnDefinition x:Name="colGap" Width="4" />
         <ColumnDefinition x:Name="colRight" Width="*" MinWidth="200" />
@@ -311,24 +318,53 @@
       </ListBox>
       <GridSplitter x:Name="split1" Grid.Column="1" Width="4" HorizontalAlignment="Stretch" DragCompleted="SideSplitter_DragCompleted" />
 
-      <Grid Grid.Column="2" x:Name="leftHost">
+      <!-- Folded original pane (ARCHITECTURE §11.1): a tab on the left edge of the page view; a click shows the original beside the preview. -->
+      <Button x:Name="originalTab" Grid.Column="2" Click="OriginalTab_Click" Focusable="False" Visibility="Collapsed"
+              ToolTip="原本（開いた元のPDF）を左に並べて表示します (F6)">
+        <Button.Template>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Width="30" Background="{DynamicResource Bg.Bar}" BorderBrush="{DynamicResource Stroke.Divider}" BorderThickness="0,0,1,0" Padding="0,10,0,0">
+              <StackPanel HorizontalAlignment="Center">
+                <TextBlock Text="&#xE8A0;" FontFamily="{StaticResource IconFont}" FontSize="14" HorizontalAlignment="Center" Margin="0,0,0,8" Foreground="{DynamicResource Accent.Text}" />
+                <TextBlock TextAlignment="Center" LineHeight="17" LineStackingStrategy="BlockLineHeight" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Accent.Text}">原<LineBreak />本<LineBreak />を<LineBreak />表<LineBreak />示</TextBlock>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Background" Value="{DynamicResource Bg.Subtle.Hover}" /></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="bd" Property="Background" Value="{DynamicResource Bg.Subtle.Pressed}" /></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Button.Template>
+      </Button>
+
+      <Grid Grid.Column="3" x:Name="leftHost">
         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-        <Border Grid.ColumnSpan="2" Padding="10,4"><TextBlock Text="原本（閲覧のみ）" Foreground="{DynamicResource Text.Secondary}" FontSize="12" TextTrimming="CharacterEllipsis" /></Border>
+        <Border Grid.ColumnSpan="2" Padding="10,1,4,1">
+          <DockPanel>
+            <Button DockPanel.Dock="Right" Style="{StaticResource SubtleButton}" Click="OriginalClose_Click" Focusable="False" ToolTip="原本を閉じて、黒塗りプレビューを広く表示します (F6)">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE89F;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,1,6,0" />
+                <TextBlock Text="閉じる" FontSize="12" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <TextBlock Text="原本（閲覧のみ）" Foreground="{DynamicResource Text.Secondary}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+          </DockPanel>
+        </Border>
         <local:PageCanvas x:Name="leftCanvas" Grid.Row="1" />
         <ScrollBar x:Name="leftV" Grid.Row="1" Grid.Column="1" Orientation="Vertical" Scroll="ScrollBar_Scroll" />
         <ScrollBar x:Name="leftH" Grid.Row="2" Orientation="Horizontal" Scroll="ScrollBar_Scroll" />
       </Grid>
-      <GridSplitter x:Name="splitPanes" Grid.Column="3" Width="4" HorizontalAlignment="Stretch" DragCompleted="SplitPanes_DragCompleted" MouseDoubleClick="SplitPanes_DoubleClick"
+      <GridSplitter x:Name="splitPanes" Grid.Column="4" Width="4" HorizontalAlignment="Stretch" DragCompleted="SplitPanes_DragCompleted" MouseDoubleClick="SplitPanes_DoubleClick"
                     ToolTip="ドラッグで原本とプレビューの幅を変更（ダブルクリックで半分ずつに戻す）" />
-      <Grid Grid.Column="4" x:Name="rightHost">
+      <Grid Grid.Column="5" x:Name="rightHost">
         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
         <Border Grid.ColumnSpan="2" Padding="10,4">
           <DockPanel>
             <TextBlock x:Name="autoPaneNote" DockPanel.Dock="Right" Margin="8,0,0,0" FontSize="12" Foreground="{DynamicResource Text.Secondary}" Visibility="Collapsed"
                        Text="幅が狭いため原本を隠しています" ToolTip="ウィンドウを広げるか、ページ一覧・箇所リストを狭く（または非表示に）すると、原本と並べて表示します" />
-            <TextBlock Foreground="{DynamicResource Text.Secondary}" FontSize="12" TextTrimming="CharacterEllipsis"><Run Text="黒塗りプレビュー（編集）" Foreground="{DynamicResource Text.Primary}" FontWeight="SemiBold" /><Run Text="   Space 押下中は透過" /></TextBlock>
+            <TextBlock Foreground="{DynamicResource Text.Secondary}" FontSize="12" TextTrimming="CharacterEllipsis"><Run Text="黒塗りプレビュー（編集）" Foreground="{DynamicResource Text.Primary}" FontWeight="SemiBold" /><Run Text="   Space 押下中はてのひら・Q 押下中は黒塗りを透過" /></TextBlock>
           </DockPanel>
         </Border>
         <local:PageCanvas x:Name="rightCanvas" Grid.Row="1" />
@@ -339,9 +375,9 @@
         <ScrollBar x:Name="rightV" Grid.Row="1" Grid.Column="1" Orientation="Vertical" Scroll="ScrollBar_Scroll" />
         <ScrollBar x:Name="rightH" Grid.Row="2" Orientation="Horizontal" Scroll="ScrollBar_Scroll" />
       </Grid>
-      <GridSplitter x:Name="split2" Grid.Column="5" Width="4" HorizontalAlignment="Stretch" DragCompleted="SideSplitter_DragCompleted" />
+      <GridSplitter x:Name="split2" Grid.Column="6" Width="4" HorizontalAlignment="Stretch" DragCompleted="SideSplitter_DragCompleted" />
 
-      <TabControl Grid.Column="6" x:Name="sidePanel" BorderThickness="0" Padding="0">
+      <TabControl Grid.Column="7" x:Name="sidePanel" BorderThickness="0" Padding="0">
         <TabItem Header="箇所リスト" x:Name="listTab">
           <DockPanel x:Name="listPanel">
             <Border DockPanel.Dock="Top" Padding="8,6">
@@ -443,7 +479,7 @@
       </TabControl>
 
       <!-- Start screen (ARCHITECTURE §11.8): shown while no document is open. -->
-      <Border x:Name="startScreen" Grid.ColumnSpan="7" Background="{DynamicResource Bg.Window}" Panel.ZIndex="5">
+      <Border x:Name="startScreen" Grid.ColumnSpan="8" Background="{DynamicResource Bg.Window}" Panel.ZIndex="5">
         <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel MaxWidth="760" Margin="32" VerticalAlignment="Center" HorizontalAlignment="Center">
             <TextBlock Text="公文書くろぬり" FontSize="28" FontWeight="SemiBold" />
@@ -494,7 +530,7 @@
       </Border>
 
       <!-- In-window notifications (ARCHITECTURE §11.8). -->
-      <local:InfoBar x:Name="infoBar" Grid.Column="2" Grid.ColumnSpan="3" VerticalAlignment="Top" Margin="24,36,24,0" Panel.ZIndex="10" />
+      <local:InfoBar x:Name="infoBar" Grid.Column="2" Grid.ColumnSpan="4" VerticalAlignment="Top" Margin="24,36,24,0" Panel.ZIndex="10" />
     </Grid>
   </DockPanel>
 </Window>

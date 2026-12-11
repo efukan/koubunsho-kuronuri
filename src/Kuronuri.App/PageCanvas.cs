@@ -78,6 +78,8 @@ namespace Kuronuri.App
         {
             Focusable = true;
             FocusVisualStyle = null;
+            // Single-key shortcuts (H, V, R…, and holding Space / H / Q) must reach the window even when the Japanese IME is on.
+            InputMethod.SetIsInputMethodEnabled(this, false);
             ClipToBounds = true;
             RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
             _regionTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(160), DispatcherPriority.Background, (s, e) => { _regionTimer!.Stop(); InvalidateVisual(); }, Dispatcher);
@@ -862,6 +864,18 @@ namespace Kuronuri.App
         }
 
         public bool IsDragging => _drag != DragKind.None;
+
+        /// <summary>Updates the pointer and the hover marks after the tool changed without a mouse move (holding H, ARCHITECTURE §11.2).</summary>
+        public void RefreshPointer()
+        {
+            var s = Host?.Session;
+            if (s == null || _drag != DragKind.None) return;
+            if (!IsMouseOver) { Cursor = null; SetHover(null, -1); SetBrushHover(-1, null); return; }
+            var pos = Mouse.GetPosition(this);
+            _active = PageUnder(pos);
+            UpdateCursor(s, pos);
+            InvalidateVisual();
+        }
 
         // Delete-shape tool: the shape under the pointer (drawn in red so the click's effect is visible beforehand).
         private Guid? _hoverItem;
