@@ -167,7 +167,10 @@ namespace Kuronuri.App
             IconButton.SetLarge(commandBar, large);
             largeBar.IsChecked = large;
             brushCaption.Visibility = large ? Visibility.Visible : Visibility.Collapsed;
-            brushBtn.MinWidth = large ? 96 : 78;
+            reasonCaption.Visibility = large ? Visibility.Visible : Visibility.Collapsed;
+            reasonSideLabel.Visibility = large ? Visibility.Collapsed : Visibility.Visible;
+            settingsMenu.Visibility = large ? Visibility.Visible : Visibility.Collapsed;
+            brushBtn.MinWidth = large ? 0 : 78;
             brushBtn.MinHeight = large ? 54 : 0;
             if (!IsLoaded) return;
             MeasureFullBar();

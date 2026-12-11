@@ -102,7 +102,7 @@
           <t:IconRadio x:Name="toolRect" Label="矩形" Icon="&#xE739;" GroupName="tool" Checked="Tool_Checked" Tag="Rect" ToolTip="矩形 (R): ドラッグして四角く黒塗り" />
           <t:IconRadio x:Name="toolText" Label="文字" Icon="&#xE8D2;" GroupName="tool" Checked="Tool_Checked" Tag="Text" ToolTip="文字 (T): 文字の上をドラッグすると、その文字を行ごとに覆います" />
           <t:IconRadio x:Name="toolFree" Label="手書き" Icon="&#xE76D;" GroupName="tool" Checked="Tool_Checked" Tag="Freehand" ToolTip="手書き (B): なぞって黒塗り（近くの線は1つの箇所にまとまります）" />
-          <t:IconRadio x:Name="toolEraser" Label="図形を削除" Icon="&#xECC9;" GroupName="tool" Checked="Tool_Checked" Tag="Eraser" ToolTip="図形を削除 (E): クリックした黒塗りの図形を1つまるごと削除（ポインタを重ねると消える図形が赤く表示されます）" />
+          <t:IconRadio x:Name="toolEraser" Label="図形削除" Icon="&#xECC9;" GroupName="tool" Checked="Tool_Checked" Tag="Eraser" ToolTip="図形を削除 (E): クリックした黒塗りの図形を1つまるごと削除（ポインタを重ねると消える図形が赤く表示されます）" />
           <Button x:Name="brushBtn" MinWidth="78" Margin="6,0,0,0" VerticalAlignment="Center" Padding="8,4"
                   Click="BrushBtn_Click" ToolTip="手書きの太さ ( [ / ] または手書き中に Alt+ホイール ): クリックで自由に調整">
             <StackPanel VerticalAlignment="Center">
@@ -111,7 +111,7 @@
               <TextBlock x:Name="brushText" Text="4 mm" VerticalAlignment="Center" />
               <TextBlock Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="9" Margin="6,2,0,0" VerticalAlignment="Center" />
             </StackPanel>
-            <TextBlock x:Name="brushCaption" Text="手書きの太さ" FontSize="12" HorizontalAlignment="Center" Margin="0,4,0,0" Visibility="Collapsed" />
+            <TextBlock x:Name="brushCaption" Text="太さ" FontSize="12" HorizontalAlignment="Center" Margin="0,4,0,0" Visibility="Collapsed" />
             </StackPanel>
           </Button>
           <Popup x:Name="brushPopup" PlacementTarget="{Binding ElementName=brushBtn}" Placement="Bottom" VerticalOffset="2"
@@ -140,14 +140,29 @@
         </StackPanel>
         <Border Style="{StaticResource BarSeparator}" />
         <StackPanel Orientation="Horizontal" Margin="0,2">
-          <TextBlock Text="理由" VerticalAlignment="Center" Margin="2,0,8,0" Foreground="{DynamicResource Text.Secondary}" />
-          <ComboBox x:Name="currentReasonCombo" Width="150" VerticalAlignment="Center" SelectionChanged="CurrentReason_SelectionChanged" ToolTip="これから作る黒塗り箇所に付ける理由（作った後でも変えられます）" />
+          <TextBlock x:Name="reasonSideLabel" Text="理由" VerticalAlignment="Center" Margin="2,0,8,0" Foreground="{DynamicResource Text.Secondary}" />
+          <StackPanel VerticalAlignment="Center">
+            <ComboBox x:Name="currentReasonCombo" Width="150" VerticalAlignment="Center" SelectionChanged="CurrentReason_SelectionChanged" ToolTip="これから作る黒塗り箇所に付ける理由（作った後でも変えられます）" />
+            <!-- Large command bar: the caption goes under the box like the button labels (ARCHITECTURE §11.7). -->
+            <TextBlock x:Name="reasonCaption" Text="理由" FontSize="12" HorizontalAlignment="Center" Margin="0,1,0,0" Visibility="Collapsed" />
+          </StackPanel>
         </StackPanel>
         <Border Style="{StaticResource BarSeparator}" />
         <StackPanel Orientation="Horizontal" Margin="0,2">
-          <t:IconButton Icon="&#xE71B;" Label="結合" IconOnly="True" Command="local:Cmd.Merge" ToolTip="結合 (Ctrl+G): 同じページの複数の箇所を1つにまとめます" />
-          <t:IconButton Icon="&#xE8C6;" Label="分割" IconOnly="True" Command="local:Cmd.Split" ToolTip="分割 (Ctrl+Shift+G): 1つの箇所を図形ごとに分けます" />
-          <t:IconButton Icon="&#xE74D;" Label="削除" IconOnly="True" Command="local:Cmd.Delete" ToolTip="削除 (Delete): 選んだ箇所を消す" />
+          <t:IconButton Icon="&#xE71B;" Label="結合" IconOnly="True" StandardOnly="True" Command="local:Cmd.Merge" ToolTip="結合 (Ctrl+G): 同じページの複数の箇所を1つにまとめます" />
+          <t:IconButton Icon="&#xE8C6;" Label="分割" IconOnly="True" StandardOnly="True" Command="local:Cmd.Split" ToolTip="分割 (Ctrl+Shift+G): 1つの箇所を図形ごとに分けます" />
+          <t:IconButton Icon="&#xE74D;" Label="削除" IconOnly="True" StandardOnly="True" Command="local:Cmd.Delete" ToolTip="削除 (Delete): 選んだ箇所を消す" />
+          <!-- Large command bar: merge / split / delete in one dropdown, so the bar fits on one row. -->
+          <t:IconButton Icon="&#xE8FD;" Label="箇所" IsDropDown="True" LargeOnly="True" ToolTip="選んだ箇所の結合・分割・削除（箇所の上で右クリックしても同じ操作ができます）">
+            <t:IconButton.ContextMenu>
+              <ContextMenu>
+                <MenuItem Header="結合（同じページの箇所を1つに）" Command="local:Cmd.Merge" InputGestureText="Ctrl+G" />
+                <MenuItem Header="分割（図形ごとに分ける）" Command="local:Cmd.Split" InputGestureText="Ctrl+Shift+G" />
+                <Separator />
+                <MenuItem Header="削除" Command="local:Cmd.Delete" InputGestureText="Delete" />
+              </ContextMenu>
+            </t:IconButton.ContextMenu>
+          </t:IconButton>
           <t:IconButton Icon="&#xE7BA;" Label="次の未設定" IconOnly="True" Command="local:Cmd.NextUnset" ToolTip="次の未設定 (F8): 理由が設定されていない箇所へ順に移動（Shift+F8 で前へ）" />
           <t:IconButton Icon="&#xE721;" Label="検索" Command="local:Cmd.Find" ToolTip="語句や電話番号などを検索して、まとめて黒塗りにします (Ctrl+F)" />
         </StackPanel>
@@ -202,10 +217,12 @@
                   <MenuItem x:Name="themeLight" Header="ライト" IsCheckable="True" Click="Theme_Click" Tag="light" />
                   <MenuItem x:Name="themeDark" Header="ダーク" IsCheckable="True" Click="Theme_Click" Tag="dark" />
                 </MenuItem>
+                <!-- Large command bar: the settings button moves here (ARCHITECTURE §11.7). -->
+                <MenuItem x:Name="settingsMenu" Header="設定…" Command="local:Cmd.Settings" Visibility="Collapsed" />
               </ContextMenu>
             </t:IconButton.ContextMenu>
           </t:IconButton>
-          <t:IconButton Icon="&#xE713;" Label="設定" IconOnly="True" Command="local:Cmd.Settings" ToolTip="設定" />
+          <t:IconButton Icon="&#xE713;" Label="設定" IconOnly="True" StandardOnly="True" Command="local:Cmd.Settings" ToolTip="設定" />
           <t:IconButton Icon="&#xE897;" Label="使い方" IconOnly="True" Command="local:Cmd.Help" ToolTip="使い方 (F1)" />
         </StackPanel>
       </WrapPanel>

@@ -81,6 +81,10 @@ namespace Kuronuri.App.Themes
         /// </summary>
         public static readonly DependencyProperty LargeProperty = DependencyProperty.RegisterAttached("Large", typeof(bool), typeof(IconButton),
             new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits | FrameworkPropertyMetadataOptions.AffectsMeasure));
+        /// <summary>Only in the standard layout: in the large one the action is reached from a dropdown instead (so the bar fits on one row).</summary>
+        public static readonly DependencyProperty StandardOnlyProperty = DependencyProperty.Register(nameof(StandardOnly), typeof(bool), typeof(IconButton), new PropertyMetadata(false));
+        /// <summary>Only in the large layout (a dropdown that gathers buttons shown separately in the standard layout).</summary>
+        public static readonly DependencyProperty LargeOnlyProperty = DependencyProperty.Register(nameof(LargeOnly), typeof(bool), typeof(IconButton), new PropertyMetadata(false));
         /// <summary>Shows only the icon in the standard layout (the label appears in the large layout).</summary>
         public static readonly DependencyProperty IconOnlyProperty = DependencyProperty.Register(nameof(IconOnly), typeof(bool), typeof(IconButton), new PropertyMetadata(false));
 
@@ -90,6 +94,8 @@ namespace Kuronuri.App.Themes
         public static void SetLarge(DependencyObject d, bool v) => d.SetValue(LargeProperty, v);
         public bool KeepLabel { get => (bool)GetValue(KeepLabelProperty); set => SetValue(KeepLabelProperty, value); }
         public bool IconOnly { get => (bool)GetValue(IconOnlyProperty); set => SetValue(IconOnlyProperty, value); }
+        public bool StandardOnly { get => (bool)GetValue(StandardOnlyProperty); set => SetValue(StandardOnlyProperty, value); }
+        public bool LargeOnly { get => (bool)GetValue(LargeOnlyProperty); set => SetValue(LargeOnlyProperty, value); }
 
         public string Icon { get => (string)GetValue(IconProperty); set => SetValue(IconProperty, value); }
         public string Label { get => (string)GetValue(LabelProperty); set => SetValue(LabelProperty, value); }
