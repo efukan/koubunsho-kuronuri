@@ -44,6 +44,13 @@ namespace Kuronuri.Core.Settings
 
         public RedactionStyle Style => DefaultStyle == "whiteBorder" ? RedactionStyle.WhiteWithBorder : RedactionStyle.Black;
 
+        /// <summary>The number keys 1〜9 give the reasons in list order (ARCHITECTURE §11.4); 0 clears the reason.</summary>
+        public const int ReasonKeyCount = 9;
+
+        /// <summary>The preset for number key <paramref name="digit"/> (1〜9), or null when that key has no preset.</summary>
+        public ReasonPreset? ReasonForKey(int digit) =>
+            digit >= 1 && digit <= ReasonKeyCount && Reasons != null && digit <= Reasons.Count ? Reasons[digit - 1] : null;
+
         /// <summary>Replaces out-of-range or missing values with defaults so a hand-edited file can never break the app.</summary>
         public AppSettings Normalize()
         {

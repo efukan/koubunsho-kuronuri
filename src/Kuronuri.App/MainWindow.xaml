@@ -72,7 +72,7 @@
       <WrapPanel x:Name="commandBar" VerticalAlignment="Center">
         <StackPanel Orientation="Horizontal" Margin="0,2">
           <t:IconButton Icon="&#xE8E5;" Label="開く" Command="local:Cmd.Open" ToolTip="開く (Ctrl+O): 原本のPDF、または作業途中の確認用PDFを開きます" />
-          <t:IconButton Icon="&#xE74E;" Label="保存" IsDropDown="True" ToolTip="作業内容を確認用PDFに保存します（原本は書き換えません）">
+          <t:IconButton Icon="&#xE74E;" Label="保存" IsSplit="True" Command="local:Cmd.SaveReview" ToolTip="保存 (Ctrl+S): 作業内容を確認用PDFに保存します（原本は書き換えません）。右の ▾ で名前を付けて保存">
             <t:IconButton.ContextMenu>
               <ContextMenu>
                 <MenuItem Header="確認用PDFに保存" Command="local:Cmd.SaveReview" InputGestureText="Ctrl+S" />
@@ -81,7 +81,7 @@
             </t:IconButton.ContextMenu>
           </t:IconButton>
           <t:IconButton Icon="&#xE896;" Label="開示用PDFを作成" KeepLabel="True" Command="local:Cmd.Export" ToolTip="開示用PDFを作成 (Ctrl+E): 黒塗りを画像に焼き込んだ、外部に交付するPDFを作ります" />
-          <t:IconButton Icon="&#xE749;" Label="印刷" IsDropDown="True" ToolTip="印刷">
+          <t:IconButton Icon="&#xE749;" Label="印刷" IsSplit="True" Command="local:Cmd.PrintRedacted" ToolTip="印刷 (Ctrl+P): 黒塗りした状態で印刷します（プレビューが開きます）。右の ▾ で確認用として印刷">
             <t:IconButton.ContextMenu>
               <ContextMenu>
                 <MenuItem Header="黒塗りした状態で印刷" Command="local:Cmd.PrintRedacted" InputGestureText="Ctrl+P" />
@@ -405,13 +405,14 @@
                     <TextBlock Text="&#xE76C;" FontFamily="{StaticResource IconFont}" Margin="4,2,0,0" FontSize="10" />
                   </StackPanel>
                 </Button>
-                <TextBlock Text="クリックで移動・右クリックでメニュー" Foreground="{DynamicResource Text.Secondary}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="クリックで移動・数字キーで理由・右クリックでメニュー" ToolTip="クリック: その箇所へ移動。数字キー 1〜9: 選んだ箇所に理由を付ける（0 で未設定）。右クリック: 理由・結合・分割・削除" Foreground="{DynamicResource Text.Secondary}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
               </DockPanel>
             </Border>
             <Border DockPanel.Dock="Bottom" Background="{DynamicResource Bg.Bar}" BorderBrush="{DynamicResource Stroke.Divider}" BorderThickness="0,1,0,0" Padding="10,8">
               <StackPanel>
                 <TextBlock x:Name="reasonEditTitle" Text="選択した箇所の理由" Margin="0,0,0,3" />
-                <ComboBox x:Name="reasonEditCombo" SelectionChanged="ReasonEdit_SelectionChanged" IsEnabled="False" />
+                <ComboBox x:Name="reasonEditCombo" SelectionChanged="ReasonEdit_SelectionChanged" IsEnabled="False"
+                          ToolTip="数字キー 1〜9 でも設定できます（上から順に 1, 2, 3…。0 で未設定）" ToolTipService.ShowOnDisabled="True" />
                 <TextBlock Text="自由記述" Margin="0,6,0,3" />
                 <TextBox x:Name="freeTextEdit" IsEnabled="False" LostKeyboardFocus="FreeText_LostFocus" KeyDown="FreeText_KeyDown" />
               </StackPanel>

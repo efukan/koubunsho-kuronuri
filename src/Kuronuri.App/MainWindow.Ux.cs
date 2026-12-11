@@ -70,10 +70,10 @@ namespace Kuronuri.App
         private static string ToolHint(Tool t) => t switch
         {
             Tool.Hand => "てのひら: ドラッグで表示位置を動かします（黒塗りは変わりません）",
-            Tool.Select => "選択: クリックで選択・ドラッグで移動。空き場所をドラッグで範囲選択。矢印キーで微調整",
-            Tool.Rect => "矩形: ドラッグで黒塗りの矩形を作ります",
-            Tool.Text => "文字: 文字の上をドラッグすると、その文字を行ごとに覆います",
-            Tool.Freehand => "手書き: なぞって黒塗りします。太さは [ / ] や Alt+ホイール、上の太さボタンで調整できます（Enter で区切り）",
+            Tool.Select => "選択: クリックで選択・ドラッグで移動。空き場所をドラッグで範囲選択。矢印キーで微調整。数字キー 1〜9 で理由",
+            Tool.Rect => "矩形: ドラッグで黒塗りの矩形を作ります。描いた直後に数字キー 1〜9 で理由を付けられます",
+            Tool.Text => "文字: 文字の上をドラッグすると、その文字を行ごとに覆います。描いた直後に数字キー 1〜9 で理由を付けられます",
+            Tool.Freehand => "手書き: なぞって黒塗りします。太さは [ / ] や Alt+ホイール、上の太さボタンで調整できます（Enter で区切り）。描いている箇所の理由は数字キー 1〜9 で",
             Tool.Eraser => "図形を削除: クリックした図形を1つまるごと削除します（赤く示した図形）。図形がなくなった箇所は削除されます",
             _ => "",
         };
@@ -89,8 +89,11 @@ namespace Kuronuri.App
         // ================================================================== notifications / help (ARCHITECTURE §11.8)
 
         /// <summary>Completion and notices go to the in-window bar; errors and confirmations stay dialogs.</summary>
-        private void Notify(InfoSeverity severity, string title, string message = "", string? actionLabel = null, Action? action = null) =>
+        private void Notify(InfoSeverity severity, string title, string message = "", string? actionLabel = null, Action? action = null)
+        {
+            _guideNotice = false;   // a new notice replaces the guide; the caller marks the guide itself afterwards
             infoBar.Show(severity, title, message, actionLabel, action);
+        }
 
         private void Help_Executed(object sender, ExecutedRoutedEventArgs e) => HelpWindow.ShowFor(this);
 
@@ -303,11 +306,11 @@ namespace Kuronuri.App
             var sel = s.SelectedItems.ToList();
             var menu = new ContextMenu();
             var reason = new MenuItem { Header = "理由（" + sel.Count + " 件）" };
-            reason.Items.Add(MenuEntry("（未設定）", () => ApplyPreset(null)));
-            foreach (var p in _settings.Reasons)
+            reason.Items.Add(MenuEntry("（未設定）", () => ApplyPreset(null), true, "0"));
+            for (int k = 0; k < _settings.Reasons.Count; k++)
             {
-                var preset = p;
-                reason.Items.Add(MenuEntry(p.ToString(), () => ApplyPreset(preset)));
+                var preset = _settings.Reasons[k];
+                reason.Items.Add(MenuEntry(preset.ToString(), () => ApplyPreset(preset), true, k < AppSettings.ReasonKeyCount ? (k + 1).ToString() : null));
             }
             menu.Items.Add(reason);
             menu.Items.Add(new Separator());
@@ -331,12 +334,13 @@ namespace Kuronuri.App
             return m;
         }
 
-        private void ApplyPreset(ReasonPreset? preset)
+        /// <param name="targets">The items to change; the selected items when null.</param>
+        private void ApplyPreset(ReasonPreset? preset, IReadOnlyList<RedactionItem>? targets = null)
         {
             var s = _session;
             if (s == null || _busy) return;
             var parts = new List<EditCommand>();
-            foreach (var item in s.SelectedItems)
+            foreach (var item in targets ?? s.SelectedItems)
             {
                 string text = item.Reason?.FreeText ?? "";
                 Reason? next = preset != null ? preset.ToReason(text) : (text.Length > 0 ? new Reason("", "", text) : null);

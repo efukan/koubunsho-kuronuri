@@ -44,6 +44,8 @@ namespace Kuronuri.App
         private bool _syncing;
         private double _lastThumbsWidth = 160, _lastListWidth = 320;
         private bool _busy;
+        private bool _guideNotice;    // the notice shown now is the "how to start" guide alone
+        private bool _drawToolUsed;   // a tool other than the hand was chosen in this run: no more "how to start" guide on open
         private ObservableCollection<ItemRow> _rows = new ObservableCollection<ItemRow>();
 
         public MainWindow(PdfiumWorker worker, AppSettings settings, string settingsPath)
@@ -251,6 +253,12 @@ namespace Kuronuri.App
             rightCanvas.CancelDrag();
             _springHand = false;
             _tool = tool;
+            if (tool != Tool.Hand)
+            {
+                _drawToolUsed = true;
+                if (_guideNotice && infoBar.IsVisible) infoBar.Hide();   // the guide alone has done its job (not a notice with warnings in it)
+                _guideNotice = false;
+            }
             _session?.Grouper.Close();
             var target = tool switch { Tool.Select => toolSelect, Tool.Rect => toolRect, Tool.Text => toolText, Tool.Freehand => toolFree, Tool.Eraser => toolEraser, _ => toolHand };
             if (tool == Tool.Text && _session != null) PreloadText(_session.BaseOf(_view.PageIndex));
@@ -370,6 +378,13 @@ namespace Kuronuri.App
                 return;
             }
             if (mods != ModifierKeys.None) return;
+            // Number keys: the reason of the selected items (ARCHITECTURE §11.4). Also from the item list, where items are chosen.
+            if (DigitOf(key) is int digit && _session != null)
+            {
+                ReasonByKey(digit);
+                e.Handled = true;
+                return;
+            }
             if (inSelector && (key == Key.Enter || key == Key.Escape || key == Key.Up || key == Key.Down || key == Key.Home ||
                                key == Key.End || key == Key.PageUp || key == Key.PageDown))
                 return;
@@ -392,6 +407,7 @@ namespace Kuronuri.App
                 case Key.Escape:
                     rightCanvas.CancelDrag();
                     _session?.Grouper.Close();
+                    if (key == Key.Escape && _session?.SelectedIds.Count > 0) _session.Select(new Guid[0]);   // Esc also drops the selection
                     break;
                 default: return;
             }
@@ -408,6 +424,31 @@ namespace Kuronuri.App
                 if (!IsTextInput(Keyboard.FocusedElement)) e.Handled = true;
             }
             else if (key == Key.H && _springHand && _springKey == Key.H) { EndSpringHand(); e.Handled = true; }
+        }
+
+        /// <summary>0〜9 for the number keys of the main block and the numeric keypad, otherwise null.</summary>
+        private static int? DigitOf(Key key) =>
+            key >= Key.D0 && key <= Key.D9 ? key - Key.D0 : key >= Key.NumPad0 && key <= Key.NumPad9 ? key - Key.NumPad0 : (int?)null;
+
+        /// <summary>Number key <paramref name="digit"/>: 1〜9 give the n-th reason preset to the selected items, 0 clears it.</summary>
+        private void ReasonByKey(int digit)
+        {
+            var s = _session;
+            if (s == null || _busy) return;
+            // The freehand item being drawn comes first: it is never selected (selecting would end the grouping), and any
+            // change of selection after the strokes closes the grouping, so it is always the last thing worked on.
+            // Otherwise the selection.
+            IReadOnlyList<RedactionItem> targets = s.Grouper.EditingId is Guid editing && s.Items.Find(editing) is RedactionItem drawn
+                ? new[] { drawn } : s.SelectedItems;
+            if (targets.Count == 0) { ShowHint("箇所を選んでから数字キー（1〜9）を押すと、理由を付けられます（0 で未設定に戻す）"); return; }
+            ReasonPreset? preset = null;
+            if (digit != 0)
+            {
+                preset = _settings.ReasonForKey(digit);
+                if (preset == null) { ShowHint("数字キー " + digit + " に対応する理由がありません（理由は「設定」で追加できます）"); Beep(); return; }
+            }
+            ApplyPreset(preset, targets);
+            ShowHint("理由を「" + (preset?.ToString() ?? "未設定") + "」にしました（" + targets.Count + " 件）");
         }
 
         /// <summary>The key pressed, also when it arrives as Alt (System) or through the IME (ImeProcessed).</summary>
@@ -482,8 +523,14 @@ namespace Kuronuri.App
             if ((w.HasAttachments || w.HasBookmarks) && loaded.Kind == SourceKind.Original)
                 notes.Add((w.HasAttachments ? "添付ファイル" : "") + (w.HasAttachments && w.HasBookmarks ? "・" : "") + (w.HasBookmarks ? "しおり" : "") +
                           "は開示用PDFには含まれません（ページの内容だけが入ります）。");
-            if (notes.Count > 0) Notify(InfoSeverity.Warning, "この PDF についてのお知らせ", string.Join("\n", notes));
-            else if (loaded.Kind == SourceKind.Review) Notify(InfoSeverity.Info, "確認用PDFを開きました", "保存したときの黒塗り箇所と理由から続きを作業できます。");
+            // Opened with the hand (the default): say how to start redacting, until a drawing tool has been used (ARCHITECTURE §11.8).
+            bool guide = _tool == Tool.Hand && !_drawToolUsed;
+            const string GuideText = "いまは「てのひら」（表示を動かすだけ）です。黒塗りするには、上の「矩形」(R)・「文字」(T)・「手書き」(B) を選んでください。";
+            string? action = guide ? "矩形で黒塗りする" : null;
+            Action? toRect = guide ? () => SetTool(Tool.Rect) : (Action?)null;
+            if (notes.Count > 0) Notify(InfoSeverity.Warning, "この PDF についてのお知らせ", string.Join("\n", notes) + (guide ? "\n" + GuideText : ""), action, toRect);
+            else if (loaded.Kind == SourceKind.Review) Notify(InfoSeverity.Info, "確認用PDFを開きました", "保存したときの黒塗り箇所と理由から続きを作業できます。" + (guide ? "\n" + GuideText : ""), action, toRect);
+            else if (guide) { Notify(InfoSeverity.Info, "PDFを開きました", GuideText, action, toRect); _guideNotice = true; }
         }
 
         private void SetSession(DocumentSession s)
@@ -812,8 +859,12 @@ namespace Kuronuri.App
         private void SaveReview_Executed(object sender, ExecutedRoutedEventArgs e) => SaveReview(saveAs: false);
         private void SaveAs_Executed(object sender, ExecutedRoutedEventArgs e) => SaveReview(saveAs: true);
 
+        private bool _lastSaveRaster;   // the last review save fell back to the image method (ARCHITECTURE §9.4)
+
+        /// <param name="notify">false when the caller reports the save in its own notice.</param>
         /// <returns>true when saved.</returns>
-        private bool SaveReview(bool saveAs)
+        /// <param name="disclosurePath">A disclosure PDF just created: the review PDF (which holds the original) must never replace it.</param>
+        private bool SaveReview(bool saveAs, bool notify = true, string? disclosurePath = null)
         {
             var s = _session;
             if (s == null || _busy) return false;
@@ -826,6 +877,7 @@ namespace Kuronuri.App
                 if (dest == null) return false;
             }
             if (!SavePathGuard.IsAllowed(dest, s.ProtectedFiles, s.OriginalSignature)) { Error("原本のPDFには上書きできません（原本は書き換えない決まりです）。別の名前を指定してください。"); return false; }
+            if (disclosurePath != null && !SavePathGuard.IsAllowed(dest, new[] { disclosurePath })) { Error("作成した開示用PDFと同じ名前には保存できません（確認用PDFは原本の内容を含むため）。別の名前を指定してください。"); return false; }
             if (s.Original.Length > DocumentSession.LargeOriginalBytes &&
                 !Confirm("原本が 300MB を超えています。確認用PDFは原本を丸ごと含むため、サイズが約2倍になり、保存中に多くのメモリを使います。続けますか？"))
                 return false;
@@ -850,6 +902,8 @@ namespace Kuronuri.App
             s.ReviewPath = dest;
             s.MarkSaved();
             UpdateStatus();
+            _lastSaveRaster = res.Method == ReviewSaveMethod.Raster;
+            if (!notify) return true;
             if (res.Method == ReviewSaveMethod.Raster)
                 Notify(InfoSeverity.Warning, "確認用PDFを画像方式で保存しました: " + Path.GetFileName(dest),
                     "この文書はページをそのまま取り込めなかったため、ページを画像にして保存しました。原本と黒塗り箇所は通常どおり保存されています（確認用PDFの中で文字の検索はできません）。");
@@ -871,11 +925,20 @@ namespace Kuronuri.App
                 Notify(InfoSeverity.Warning, "開示用PDFを作成できません", "すべてのページが「開示用PDFから除く」に設定されています。少なくとも1ページを含めてください。");
                 return;
             }
-            int unset = s.Items.Items.Count(i => i.Reason == null);
-            if (s.Items.Count == 0 && !Confirm("黒塗り箇所が1つもありません。\nこのまま開示用PDFを作成しますか？（全ページがそのまま画像になります）")) return;
-            if (unset > 0 && !Confirm("理由が設定されていない箇所が " + unset + " 件あります。\nこのまま開示用PDFを作成しますか？\n\n（「キャンセル」して F8 キーで未設定の箇所を順に確認できます）")) return;
-            int excluded = s.Pages.Count - s.Layout.IncludedCount;
-            if (excluded > 0 && !Confirm(excluded + " ページを開示用PDFから除いて作成します（全 " + s.Pages.Count + " ページ中 " + s.Layout.IncludedCount + " ページを出力）。\nよろしいですか？")) return;
+            // One screen with everything to check, instead of a message box per warning (ARCHITECTURE §11.8).
+            // The work is offered for saving too, so the disclosure PDF and the review PDF match (ARCHITECTURE §11.8).
+            string? saveLabel = !s.IsModified && s.ReviewPath != null ? null
+                : s.ReviewPath != null ? "作業内容を確認用PDF（" + Path.GetFileName(s.ReviewPath) + "）にも保存する"
+                : "作業内容を確認用PDFにも保存する（作成の後に保存先を選びます）";
+            var check = new ExportConfirmWindow(ExportPreflight.Build(s.Items.Items.ToList(), s.Layout), s.Style, _settings.ExportDpi, _settings.JpegQuality, saveLabel) { Owner = this };
+            check.ShowDialog();
+            if (check.Choice == ExportConfirmChoice.ReviewUnset)
+            {
+                s.Select(new Guid[0]);   // from the first unset item
+                JumpUnset(+1);
+                return;
+            }
+            if (check.Choice != ExportConfirmChoice.Create) return;
             string? dest = FileDialogs.Save(this, "開示用PDFを作成", s.Folder, ReviewFile.DefaultFinalName(s.DisplayFileName));
             if (dest == null) return;
             if (!SavePathGuard.IsAllowed(dest, s.ProtectedFilesForFinal, s.OriginalSignature)) { Error("原本のPDFや、開いている確認用PDFには上書きできません。別の名前を指定してください。"); return; }
@@ -909,8 +972,16 @@ namespace Kuronuri.App
                        string.Join(", ", res.ReducedPages.Take(10).Select((pageIdx, k) => (s.ViewOf(res.ReducedBasePages[k]) + 1) + "ページ（約" + Math.Round(res.Pages[pageIdx].EffectiveDpi) + "dpi）")) +
                        (res.ReducedPages.Count > 10 ? " ほか" : "");
             }
+            if (check.AlsoSaveReview)
+            {
+                if (SaveReview(saveAs: false, notify: false, disclosurePath: dest))
+                    msg += "\n確認用PDFにも保存しました: " + Path.GetFileName(s.ReviewPath ?? "") + (_lastSaveRaster ? "（画像方式）" : "");
+                else
+                    msg += "\n確認用PDFには保存していません（Ctrl+S で保存できます）。";
+            }
             string created = dest;
-            Notify(severity, "開示用PDFを作成しました: " + Path.GetFileName(created), msg, "開いて確認", () => { if (!_busy && ConfirmDiscard()) OpenPath(created); });
+            // 「開いて確認」 opens a read-only window beside the work; the document being edited stays open.
+            Notify(severity, "開示用PDFを作成しました: " + Path.GetFileName(created), msg, "開いて確認", () => new OutputViewerWindow(_worker, created) { Owner = this }.Show());
         }
 
         private static string FormatBytes(long b) => b >= 1 << 20 ? (b / 1048576.0).ToString("0.0") + " MB" : Math.Max(1, b / 1024) + " KB";

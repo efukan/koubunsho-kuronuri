@@ -68,6 +68,11 @@ namespace Kuronuri.App.Themes
         public static readonly DependencyProperty IconProperty = DependencyProperty.Register(nameof(Icon), typeof(string), typeof(IconButton), new PropertyMetadata(""));
         public static readonly DependencyProperty LabelProperty = DependencyProperty.Register(nameof(Label), typeof(string), typeof(IconButton), new PropertyMetadata(""));
         public static readonly DependencyProperty IsDropDownProperty = DependencyProperty.Register(nameof(IsDropDown), typeof(bool), typeof(IconButton), new PropertyMetadata(false));
+        /// <summary>
+        /// Split button: a click runs the command at once, and the ▾ part on the right (PART_Split) opens the ContextMenu
+        /// with the related choices. The keyboard runs the command.
+        /// </summary>
+        public static readonly DependencyProperty IsSplitProperty = DependencyProperty.Register(nameof(IsSplit), typeof(bool), typeof(IconButton), new PropertyMetadata(false));
 
         /// <summary>Set on the command bar when it is too narrow: labels are hidden (icon only, the tooltip still names the button). Inherited.</summary>
         public static readonly DependencyProperty CompactProperty = DependencyProperty.RegisterAttached("Compact", typeof(bool), typeof(IconButton),
@@ -100,12 +105,23 @@ namespace Kuronuri.App.Themes
         public string Icon { get => (string)GetValue(IconProperty); set => SetValue(IconProperty, value); }
         public string Label { get => (string)GetValue(LabelProperty); set => SetValue(LabelProperty, value); }
         public bool IsDropDown { get => (bool)GetValue(IsDropDownProperty); set => SetValue(IsDropDownProperty, value); }
+        public bool IsSplit { get => (bool)GetValue(IsSplitProperty); set => SetValue(IsSplitProperty, value); }
+
+        private bool _pressedOnSplit;   // the mouse went down on the ▾ part of a split button
+
+        protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
+        {
+            _pressedOnSplit = IsSplit && GetTemplateChild("PART_Split") is UIElement part && part.IsMouseOver;
+            base.OnPreviewMouseLeftButtonDown(e);
+        }
 
         protected override void OnClick()
         {
-            if (IsDropDown && ContextMenu != null)
+            bool menu = (IsDropDown || _pressedOnSplit) && ContextMenu != null;
+            _pressedOnSplit = false;
+            if (menu)
             {
-                ContextMenu.PlacementTarget = this;
+                ContextMenu!.PlacementTarget = this;
                 ContextMenu.Placement = PlacementMode.Bottom;
                 BindCommandTargets(ContextMenu.Items, this);
                 ContextMenu.IsOpen = true;

@@ -113,6 +113,12 @@
       <Setter.Value>
         <ControlTemplate TargetType="t:IconButton">
           <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="{StaticResource ControlRadius}" Padding="{TemplateBinding Padding}">
+            <DockPanel>
+            <!-- Split button (IsSplit): the button runs its command, this part on the right opens the menu. -->
+            <Border x:Name="PART_Split" DockPanel.Dock="Right" Visibility="Collapsed" Background="Transparent" Margin="5,-5,-7,-5" Padding="5,0,6,0"
+                    BorderThickness="1,0,0,0" BorderBrush="{DynamicResource Stroke.Divider}" CornerRadius="0,4,4,0">
+              <TextBlock x:Name="splitChevron" Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="9" VerticalAlignment="Center" />
+            </Border>
             <StackPanel x:Name="content" Orientation="Horizontal" VerticalAlignment="Center">
               <TextBlock x:Name="icon" Text="{TemplateBinding Icon}" FontFamily="{StaticResource IconFont}" FontSize="16" VerticalAlignment="Center" HorizontalAlignment="Center" />
               <StackPanel x:Name="caption" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
@@ -120,6 +126,7 @@
                 <TextBlock x:Name="chevron" Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="9" Margin="6,2,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
               </StackPanel>
             </StackPanel>
+            </DockPanel>
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IconOnly" Value="True"><Setter TargetName="label" Property="Visibility" Value="Collapsed" /></Trigger>
@@ -141,12 +148,19 @@
               <Setter TargetName="label" Property="FontSize" Value="12" />
               <Setter TargetName="label" Property="Visibility" Value="Visible" />
               <Setter TargetName="chevron" Property="Margin" Value="3,1,0,0" />
+              <Setter TargetName="PART_Split" Property="Margin" Value="3,-4,-4,-4" />
+              <Setter TargetName="PART_Split" Property="Padding" Value="4,0,4,0" />
             </Trigger>
             <Trigger Property="Label" Value=""><Setter TargetName="label" Property="Visibility" Value="Collapsed" /></Trigger>
             <Trigger Property="IsDropDown" Value="True"><Setter TargetName="chevron" Property="Visibility" Value="Visible" /></Trigger>
+            <Trigger Property="IsSplit" Value="True"><Setter TargetName="PART_Split" Property="Visibility" Value="Visible" /></Trigger>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Background" Value="{DynamicResource Bg.Subtle.Hover}" /></Trigger>
             <Trigger Property="IsPressed" Value="True"><Setter TargetName="bd" Property="Background" Value="{DynamicResource Bg.Subtle.Pressed}" /></Trigger>
-            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="content" Property="Opacity" Value="0.38" /></Trigger>
+            <Trigger SourceName="PART_Split" Property="IsMouseOver" Value="True"><Setter TargetName="PART_Split" Property="Background" Value="{DynamicResource Bg.Subtle.Pressed}" /></Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="content" Property="Opacity" Value="0.38" />
+              <Setter TargetName="PART_Split" Property="Opacity" Value="0.38" />
+            </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value>
