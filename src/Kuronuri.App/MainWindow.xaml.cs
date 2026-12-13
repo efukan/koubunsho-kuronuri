@@ -373,6 +373,14 @@ namespace Kuronuri.App
             if (inSelector && (key == Key.Enter || key == Key.Escape || key == Key.Up || key == Key.Down || key == Key.Home ||
                                key == Key.End || key == Key.PageUp || key == Key.PageDown))
                 return;
+            // 1-9: the reason preset with that number, 0: unset (ARCHITECTURE §11.4). A list or combo with focus keeps its own typing.
+            int digit = DigitOf(key);
+            if (digit >= 0 && !inSelector)
+            {
+                if (!e.IsRepeat) ReasonByKey(digit);
+                e.Handled = true;
+                return;
+            }
             switch (key)
             {
                 case Key.H: if (!e.IsRepeat) BeginSpringHand(Key.H); break;
@@ -408,6 +416,38 @@ namespace Kuronuri.App
                 if (!IsTextInput(Keyboard.FocusedElement)) e.Handled = true;
             }
             else if (key == Key.H && _springHand && _springKey == Key.H) { EndSpringHand(); e.Handled = true; }
+        }
+
+        /// <summary>0-9 for the digit keys of the main row and the number pad, otherwise -1.</summary>
+        private static int DigitOf(Key key)
+        {
+            if (key >= Key.D0 && key <= Key.D9) return key - Key.D0;
+            if (key >= Key.NumPad0 && key <= Key.NumPad9) return key - Key.NumPad0;
+            return -1;
+        }
+
+        /// <summary>
+        /// Digit key n: with a selection, give the selected items reason preset n (0: unset, free text kept);
+        /// without one, make preset n the current reason for new items (ARCHITECTURE §11.4).
+        /// </summary>
+        private void ReasonByKey(int n)
+        {
+            var s = _session;
+            if (s == null) return;
+            if (n > _settings.Reasons.Count) { ShowHint("理由の候補 " + n + " はありません（設定で " + _settings.Reasons.Count + " 個まで登録されています）"); return; }
+            ReasonPreset? preset = n == 0 ? null : _settings.Reasons[n - 1];
+            string label = preset?.ToString() ?? UnsetLabel;
+            if (s.SelectedIds.Count > 0)
+            {
+                int count = s.SelectedIds.Count;
+                ApplyPreset(preset);
+                ShowHint("選んだ " + count + " 箇所の理由を「" + label + "」にしました");
+            }
+            else
+            {
+                currentReasonCombo.SelectedIndex = n;   // CurrentReason_SelectionChanged sets _currentReason
+                ShowHint("これから作る箇所の理由を「" + label + "」にしました");
+            }
         }
 
         /// <summary>The key pressed, also when it arrives as Alt (System) or through the IME (ImeProcessed).</summary>
@@ -462,12 +502,24 @@ namespace Kuronuri.App
             if (_session == null && !_busy && IsLoaded) OpenPath(path);
         }
 
-        public void OpenPath(string path)
+        public void OpenPath(string path) =>
+            OpenWith(() => DocumentSession.Load(_worker, path, _settings.Style));
+
+        /// <summary>Opens the built-in practice PDF (ARCHITECTURE §11.12). Nothing is written to disk.</summary>
+        private void OpenSample_Executed(object sender, ExecutedRoutedEventArgs e)
+        {
+            if (_busy || !ConfirmDiscard()) return;
+            byte[]? data = SampleDocument.Read();
+            if (data == null) { Error("練習用のサンプルを読み込めませんでした。"); return; }
+            OpenWith(() => DocumentSession.LoadSample(_worker, data, SampleDocument.DisplayName, _settings.Style));
+        }
+
+        private void OpenWith(Func<DocumentSession> load)
         {
             DocumentSession? loaded = null;
             try
             {
-                loaded = RunWithProgress("開いています…", null, token => _worker.Run(() => DocumentSession.Load(_worker, path, _settings.Style), token));
+                loaded = RunWithProgress("開いています…", null, token => _worker.Run(load, token));
             }
             catch (PdfLoadException ex) { Error(PdfLoadException.Describe(ex.Kind)); return; }
             catch (ReviewFileCorruptException) { Error("確認用PDFを開けませんでした。中に埋め込まれた原本が保存時の記録と一致しません（ファイルが壊れているか、書き換えられています）。\n\n別の確認用PDF、または元の原本PDFを開いてください。"); return; }
@@ -482,8 +534,34 @@ namespace Kuronuri.App
             if ((w.HasAttachments || w.HasBookmarks) && loaded.Kind == SourceKind.Original)
                 notes.Add((w.HasAttachments ? "添付ファイル" : "") + (w.HasAttachments && w.HasBookmarks ? "・" : "") + (w.HasBookmarks ? "しおり" : "") +
                           "は開示用PDFには含まれません（ページの内容だけが入ります）。");
-            if (notes.Count > 0) Notify(InfoSeverity.Warning, "この PDF についてのお知らせ", string.Join("\n", notes));
+            // Pages the search cannot fully see (ARCHITECTURE §14, M20 A1): told for originals and review PDFs alike.
+            int pageCount = loaded.Pages.Count;
+            if (w.NoTextPages.Count == pageCount)
+                notes.Add("文字情報がありません（スキャンした文書など）。検索では見つからないため、すべてのページを目視で確認してください。");
+            else if (w.NoTextPages.Count > 0)
+                notes.Add(PageList(loaded, w.NoTextPages) + "は文字情報がありません（スキャンした部分など）。検索では見つからないため、目視で確認してください。");
+            if (w.AnnotationPages.Count > 0)
+                notes.Add(PageList(loaded, w.AnnotationPages) + "に注釈（コメント・スタンプ・書き込みなど）があります。注釈の文字は検索では見つかりませんが、開示用PDFにはそのまま写ります。");
+            if (w.FormFieldPages.Count > 0)
+                notes.Add(PageList(loaded, w.FormFieldPages) + "にフォームの入力欄があります。入力された文字は検索では見つかりませんが、開示用PDFにはそのまま写ります。");
+            if (loaded.IsSample)
+                notes.Insert(0, "練習用のサンプルです（内容はすべて架空です）。電話番号や和暦の日付を検索したり、" +
+                                "2 ページ目のような文字のないページを目視で黒塗りしたりして、操作を試してください。");
+            if (notes.Count > 0) Notify(loaded.IsSample ? InfoSeverity.Info : InfoSeverity.Warning,
+                                        loaded.IsSample ? "練習用のサンプルを開きました" : "この PDF についてのお知らせ", string.Join("\n", notes));
             else if (loaded.Kind == SourceKind.Review) Notify(InfoSeverity.Info, "確認用PDFを開きました", "保存したときの黒塗り箇所と理由から続きを作業できます。");
+        }
+
+        /// <summary>"3 ページ目" / "1〜3, 5 ページ目" in view numbers; long lists are cut ("… など（計 n ページ）").</summary>
+        private static string PageList(DocumentSession s, IReadOnlyCollection<int> basePages)
+        {
+            string ranges = RedactionSummary.Ranges(basePages.Select(p => s.ViewOf(p) + 1));
+            if (ranges.Length > 40)
+            {
+                int cut = ranges.LastIndexOf(", ", 40, StringComparison.Ordinal);
+                return ranges.Substring(0, cut > 0 ? cut : 40) + " ページ目など（計 " + basePages.Count + " ページ）";
+            }
+            return ranges + " ページ目";
         }
 
         private void SetSession(DocumentSession s)

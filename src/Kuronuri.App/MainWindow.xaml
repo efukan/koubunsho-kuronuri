@@ -29,7 +29,9 @@
     <CommandBinding Command="local:Cmd.NextUnset" Executed="NextUnset_Executed" CanExecute="HasDoc_CanExecute" />
     <CommandBinding Command="local:Cmd.PrevUnset" Executed="PrevUnset_Executed" CanExecute="HasDoc_CanExecute" />
     <CommandBinding Command="local:Cmd.Find" Executed="Find_Executed" CanExecute="HasDoc_CanExecute" />
+    <CommandBinding Command="local:Cmd.Summary" Executed="Summary_Executed" CanExecute="HasDoc_CanExecute" />
     <CommandBinding Command="local:Cmd.Help" Executed="Help_Executed" />
+    <CommandBinding Command="local:Cmd.OpenSample" Executed="OpenSample_Executed" />
     <CommandBinding Command="local:Cmd.RotateRight" Executed="RotateRight_Executed" CanExecute="PageCmd_CanExecute" />
     <CommandBinding Command="local:Cmd.RotateLeft" Executed="RotateLeft_Executed" CanExecute="PageCmd_CanExecute" />
     <CommandBinding Command="local:Cmd.Rotate180" Executed="Rotate180_Executed" CanExecute="PageCmd_CanExecute" />
@@ -142,7 +144,7 @@
         <StackPanel Orientation="Horizontal" Margin="0,2">
           <TextBlock x:Name="reasonSideLabel" Text="理由" VerticalAlignment="Center" Margin="2,0,8,0" Foreground="{DynamicResource Text.Secondary}" />
           <StackPanel VerticalAlignment="Center">
-            <ComboBox x:Name="currentReasonCombo" Width="150" VerticalAlignment="Center" SelectionChanged="CurrentReason_SelectionChanged" ToolTip="これから作る黒塗り箇所に付ける理由（作った後でも変えられます）" />
+            <ComboBox x:Name="currentReasonCombo" Width="150" VerticalAlignment="Center" SelectionChanged="CurrentReason_SelectionChanged" ToolTip="これから作る黒塗り箇所に付ける理由（作った後でも変えられます）。数字キー 1〜9 でも選べます（箇所を選んでいるときはその箇所の理由が変わります。0 は未設定）" />
             <!-- Large command bar: the caption goes under the box like the button labels (ARCHITECTURE §11.7). -->
             <TextBlock x:Name="reasonCaption" Text="理由" FontSize="12" HorizontalAlignment="Center" Margin="0,1,0,0" Visibility="Collapsed" />
           </StackPanel>
@@ -160,6 +162,8 @@
                 <MenuItem Header="分割（図形ごとに分ける）" Command="local:Cmd.Split" InputGestureText="Ctrl+Shift+G" />
                 <Separator />
                 <MenuItem Header="削除" Command="local:Cmd.Delete" InputGestureText="Delete" />
+                <Separator />
+                <MenuItem Header="不開示箇所のまとめ…" Command="local:Cmd.Summary" />
               </ContextMenu>
             </t:IconButton.ContextMenu>
           </t:IconButton>
@@ -399,6 +403,8 @@
           <DockPanel x:Name="listPanel">
             <Border DockPanel.Dock="Top" Padding="8,6">
               <DockPanel>
+                <Button DockPanel.Dock="Right" Command="local:Cmd.Summary" Padding="6,1" Margin="4,0,0,0" Content="まとめ"
+                        ToolTip="不開示箇所のまとめ: 理由ごとに、ページと箇所の数をまとめて表示します（テキストファイルに保存できます）" />
                 <Button DockPanel.Dock="Right" Command="local:Cmd.NextUnset" Padding="6,1" ToolTip="次の未設定へ (F8)">
                   <StackPanel Orientation="Horizontal">
                     <TextBlock Text="次の未設定" />
@@ -459,12 +465,16 @@
             <StackPanel DockPanel.Dock="Top">
               <DockPanel>
                 <Button DockPanel.Dock="Right" Content="検索" Width="56" Margin="4,0,0,0" Click="Search_Click" />
-                <TextBox x:Name="searchBox" KeyDown="SearchBox_KeyDown" ToolTip="語句（全角・半角、大文字・小文字は区別しません）" />
+                <TextBox x:Name="searchBox" KeyDown="SearchBox_KeyDown" PreviewKeyDown="SearchBox_PreviewKeyDown" VerticalContentAlignment="Top" ToolTip="語句（全角・半角、大文字・小文字は区別しません）" />
               </DockPanel>
               <WrapPanel Margin="0,6,0,0">
                 <ComboBox x:Name="presetCombo" Width="150" Margin="0,0,0,4" SelectionChanged="Preset_SelectionChanged" ToolTip="定型のパターンで検索します" />
+                <CheckBox x:Name="multiCheck" Content="複数の語句" Margin="8,0,0,4" VerticalAlignment="Center" Checked="MultiCheck_Changed" Unchecked="MultiCheck_Changed"
+                          ToolTip="1行に1つずつ語句を入れて、まとめて検索します（名簿の氏名を貼り付けるなど）。Ctrl+Enter でも検索します" />
                 <CheckBox x:Name="regexCheck" Content="正規表現" Margin="8,0,0,4" VerticalAlignment="Center" />
                 <CheckBox x:Name="ignoreSpaceCheck" Content="空白を無視" Margin="8,0,0,4" VerticalAlignment="Center" IsChecked="True" />
+                <CheckBox x:Name="variantCheck" Content="異体字も同じ字とみなす" Margin="8,0,0,4" VerticalAlignment="Center" IsChecked="True"
+                          ToolTip="髙と高、﨑と崎、邊・邉と辺、齋と斎 など、氏名・地名でよく使う異体字（旧字）を同じ文字として探します" />
               </WrapPanel>
               <TextBlock x:Name="searchStatus" Margin="0,6,0,4" TextWrapping="Wrap" />
             </StackPanel>
@@ -486,6 +496,7 @@
                     </GridViewColumn.CellTemplate>
                   </GridViewColumn>
                   <GridViewColumn Header="頁" Width="36" DisplayMemberBinding="{Binding Page}" />
+                  <GridViewColumn x:Name="termColumn" Header="語句" Width="0" DisplayMemberBinding="{Binding Term}" />
                   <GridViewColumn x:Name="previewColumn" Header="内容" Width="190" DisplayMemberBinding="{Binding Preview}" />
                   <GridViewColumn Header="" Width="30" DisplayMemberBinding="{Binding State}" />
                 </GridView>
@@ -537,6 +548,13 @@
                 <StackPanel Orientation="Horizontal">
                   <TextBlock Text="&#xE897;" FontFamily="{StaticResource IconFont}" FontSize="15" VerticalAlignment="Center" Margin="0,0,8,0" />
                   <TextBlock Text="使い方 (F1)" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+              <Button Command="local:Cmd.OpenSample" Margin="8,0,0,0" Padding="14,7"
+                      ToolTip="架空の内容の PDF で操作を試せます。文字のあるページと、スキャンした想定の文字のないページがあります">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="&#xE7BE;" FontFamily="{StaticResource IconFont}" FontSize="15" VerticalAlignment="Center" Margin="0,0,8,0" />
+                  <TextBlock Text="練習用のサンプルを開く" VerticalAlignment="Center" />
                 </StackPanel>
               </Button>
             </StackPanel>

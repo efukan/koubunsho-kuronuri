@@ -30,15 +30,22 @@ namespace Kuronuri.App.Interop
             finally { Marshal.FinalReleaseComObject(dlg); }
         }
 
-        public static string? Save(Window owner, string title, string? folder, string fileName)
+        public static string? Save(Window owner, string title, string? folder, string fileName) =>
+            Save(owner, title, folder, fileName, "PDF ファイル (*.pdf)", "pdf");
+
+        /// <summary>Save dialog for a .txt file (不開示箇所のまとめ, ARCHITECTURE §11.11).</summary>
+        public static string? SaveText(Window owner, string title, string? folder, string fileName) =>
+            Save(owner, title, folder, fileName, "テキスト ファイル (*.txt)", "txt");
+
+        private static string? Save(Window owner, string title, string? folder, string fileName, string filterName, string extension)
         {
             var dlg = (IFileDialog)new FileSaveDialogRcw();
             try
             {
                 dlg.SetOptions(FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_OVERWRITEPROMPT | FOS_NOCHANGEDIR | FOS_STRICTFILETYPES | FOS_DONTADDTORECENT);
                 dlg.SetTitle(title);
-                dlg.SetFileTypes(1, new[] { new COMDLG_FILTERSPEC("PDF ファイル (*.pdf)", "*.pdf") });
-                dlg.SetDefaultExtension("pdf");
+                dlg.SetFileTypes(1, new[] { new COMDLG_FILTERSPEC(filterName, "*." + extension) });
+                dlg.SetDefaultExtension(extension);
                 dlg.SetFileName(fileName);
                 if (folder != null && Directory.Exists(folder))
                 {

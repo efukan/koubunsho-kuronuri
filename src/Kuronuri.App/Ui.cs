@@ -39,7 +39,9 @@ namespace Kuronuri.App
         public static readonly RoutedUICommand NextUnset = C("次の未設定", "NextUnset", new KeyGesture(Key.F8));
         public static readonly RoutedUICommand PrevUnset = C("前の未設定", "PrevUnset", new KeyGesture(Key.F8, ModifierKeys.Shift));
         public static readonly RoutedUICommand Find = C("検索", "Find", new KeyGesture(Key.F, ModifierKeys.Control));
+        public static readonly RoutedUICommand Summary = C("不開示箇所のまとめ", "Summary");
         public static readonly RoutedUICommand Help = C("使い方", "Help", new KeyGesture(Key.F1));
+        public static readonly RoutedUICommand OpenSample = C("練習用のサンプルを開く", "OpenSample");
         public static readonly RoutedUICommand RotateRight = C("右に90°回転", "RotateRight", new KeyGesture(Key.R, ModifierKeys.Control));
         public static readonly RoutedUICommand RotateLeft = C("左に90°回転", "RotateLeft", new KeyGesture(Key.R, ModifierKeys.Control | ModifierKeys.Shift));
         public static readonly RoutedUICommand Rotate180 = C("180°回転", "Rotate180");
@@ -62,6 +64,8 @@ namespace Kuronuri.App
 
         public void SetViewPage(int page) { if (Page == page) return; Page = page; Raise(nameof(Page)); }
         public string Preview => Hit.Preview;
+        /// <summary>The term(s) that found the hit (multi-term search), otherwise empty.</summary>
+        public string Term => Hit.Term ?? "";
 
         public bool Selected
         {

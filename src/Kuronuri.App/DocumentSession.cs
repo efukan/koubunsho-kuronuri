@@ -18,6 +18,13 @@ namespace Kuronuri.App
         public bool Xfa;
         public bool HasAttachments;
         public bool HasBookmarks;
+
+        /// <summary>Original page indexes (0-based) with no text information: search finds nothing there (M20 A1).</summary>
+        public List<int> NoTextPages = new List<int>();
+        /// <summary>Original page indexes with annotations (comments, stamps, drawings; not links or popups).</summary>
+        public List<int> AnnotationPages = new List<int>();
+        /// <summary>Original page indexes with form fields.</summary>
+        public List<int> FormFieldPages = new List<int>();
     }
 
     /// <summary>
@@ -30,7 +37,7 @@ namespace Kuronuri.App
         public static string AppVersion => AppInfo.Version;
         public const long LargeOriginalBytes = 300L * 1024 * 1024;
 
-        private DocumentSession(PdfiumWorker worker, PdfDoc doc, SourceKind kind, string path, byte[]? originalBytes,
+        private DocumentSession(PdfiumWorker worker, PdfDoc doc, SourceKind kind, string? path, byte[]? originalBytes,
             OriginalInfo original, List<PageInfo> pages, RedactionStyle style)
         {
             Worker = worker; Doc = doc; Kind = kind; OriginalBytes = originalBytes; Original = original; Pages = pages;
@@ -43,13 +50,13 @@ namespace Kuronuri.App
         public PdfDoc Doc { get; }
         public SourceKind Kind { get; }
 
-        /// <summary>The original PDF on disk (null when the document came from a review PDF). Never written.</summary>
+        /// <summary>The original PDF on disk (null when the document came from a review PDF or is the built-in sample). Never written.</summary>
         public string? OriginalPath { get; }
 
         /// <summary>The review PDF this session was loaded from or last saved to ("上書き保存" target).</summary>
         public string? ReviewPath { get; set; }
 
-        /// <summary>The original bytes when they came from a review PDF (zero-cleared on Dispose).</summary>
+        /// <summary>The original bytes when they came from a review PDF (zero-cleared on Dispose) or from the built-in sample.</summary>
         public byte[]? OriginalBytes { get; }
 
         public OriginalInfo Original { get; }
@@ -75,7 +82,18 @@ namespace Kuronuri.App
         /// <summary>Display name used in the title bar and default output names.</summary>
         public string DisplayFileName => Original.FileName;
 
-        public string? Folder => Path.GetDirectoryName(OriginalPath ?? ReviewPath ?? "");
+        /// <summary>Folder offered first in save dialogs; null for the built-in sample until it is saved.</summary>
+        public string? Folder
+        {
+            get
+            {
+                string? p = OriginalPath ?? ReviewPath;
+                return string.IsNullOrEmpty(p) ? null : Path.GetDirectoryName(p);
+            }
+        }
+
+        /// <summary>True for the practice document opened from the start screen (ARCHITECTURE §11.12).</summary>
+        public bool IsSample { get; private set; }
 
         /// <summary>Content identity of the original PDF so it cannot be overwritten even when opened via a review PDF.</summary>
         public Kuronuri.Core.Export.FileSignature OriginalSignature =>
@@ -187,6 +205,33 @@ namespace Kuronuri.App
             }
         }
 
+        /// <summary>
+        /// Worker thread. Opens the built-in practice PDF (ARCHITECTURE §11.12) from bytes: it behaves like an original
+        /// with no file on disk, so a review PDF saved from it embeds these bytes and later opens like any other.
+        /// </summary>
+        public static DocumentSession LoadSample(PdfiumWorker worker, byte[] data, string displayName, RedactionStyle defaultStyle = RedactionStyle.Black)
+        {
+            if (!worker.IsWorkerThread) throw new InvalidOperationException("must run on the PDFium worker");
+            var doc = PdfDoc.FromBytes(data);
+            try
+            {
+                var pages = ReadPages(doc);
+                string sha = ReviewFile.Sha256Hex(data);
+                var s = new DocumentSession(worker, doc, SourceKind.Original, null, data,
+                    new OriginalInfo(sha, data.LongLength, displayName), pages, defaultStyle);
+                s.IsSample = true;
+                s.Items.ResetLayout(PageLayout.Identity(pages.Count));
+                s.Undo.Clear();
+                s.Warnings = ReadWarnings(doc);
+                return s;
+            }
+            catch
+            {
+                doc.Dispose();
+                throw;
+            }
+        }
+
         private static List<PageInfo> ReadPages(PdfDoc doc)
         {
             int n = doc.PageCount;
@@ -201,12 +246,20 @@ namespace Kuronuri.App
         private static OpenWarnings ReadWarnings(PdfDoc doc)
         {
             int form = PdfiumNative.FPDF_GetFormType(doc.Handle);
-            return new OpenWarnings
+            var w = new OpenWarnings
             {
                 Xfa = form == PdfiumNative.FORMTYPE_XFA_FULL || form == PdfiumNative.FORMTYPE_XFA_FOREGROUND,
                 HasAttachments = PdfiumNative.FPDFDoc_GetAttachmentCount(doc.Handle) > 0,
                 HasBookmarks = PdfiumNative.FPDFBookmark_GetFirstChild(doc.Handle, IntPtr.Zero) != IntPtr.Zero,
             };
+            var facts = PageScan.ReadAll(doc);
+            for (int i = 0; i < facts.Count; i++)
+            {
+                if (!facts[i].HasText) w.NoTextPages.Add(i);
+                if (facts[i].HasAnnotations) w.AnnotationPages.Add(i);
+                if (facts[i].HasFormFields) w.FormFieldPages.Add(i);
+            }
+            return w;
         }
 
         /// <summary>Worker thread. The original bytes for embedding into a review PDF, checked against the hash taken at open time.</summary>

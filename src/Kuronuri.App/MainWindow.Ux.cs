@@ -11,7 +11,9 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Threading;
+using Kuronuri.App.Interop;
 using Kuronuri.Core.Editing;
+using Kuronuri.Core.Export;
 using Kuronuri.Core.Model;
 using Kuronuri.Core.Settings;
 using Kuronuri.Core.Text;
@@ -93,6 +95,39 @@ namespace Kuronuri.App
             infoBar.Show(severity, title, message, actionLabel, action);
 
         private void Help_Executed(object sender, ExecutedRoutedEventArgs e) => HelpWindow.ShowFor(this);
+
+        // ================================================================== 不開示箇所のまとめ (ARCHITECTURE §11.11)
+
+        private void Summary_Executed(object sender, ExecutedRoutedEventArgs e)
+        {
+            var s = _session;
+            if (s == null || _busy) return;
+            rightCanvas.CancelDrag();
+            CommitFreeText();
+            var summary = RedactionSummary.Build(s.Items.Items, s.Layout, s.Pages);
+            string text = summary.ToText(s.DisplayFileName, AppInfo.Version, DateTime.Now);
+            var win = new SummaryWindow(text, () => SaveSummaryText(s, text)) { Owner = this };
+            win.ShowDialog();
+        }
+
+        /// <returns>true when saved.</returns>
+        private bool SaveSummaryText(DocumentSession s, string text)
+        {
+            string name = Path.GetFileNameWithoutExtension(s.DisplayFileName) + "_不開示箇所のまとめ.txt";
+            string? dest;
+            try { dest = FileDialogs.SaveText(this, "不開示箇所のまとめを保存", s.Folder, name); }
+            catch (Exception ex) when (Recoverable(ex)) { UnexpectedError("保存先を選べませんでした", ex); return false; }
+            if (dest == null) return false;
+            if (!SavePathGuard.IsAllowed(dest, s.ProtectedFilesForFinal, s.OriginalSignature)) { Error("原本のPDFや、開いている確認用PDFには上書きできません。別の名前を指定してください。"); return false; }
+            try { File.WriteAllText(dest, text, new System.Text.UTF8Encoding(true)); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException || ex is NotSupportedException || ex is ArgumentException)
+            {
+                Error("不開示箇所のまとめを保存できませんでした。保存先のフォルダに書き込めるか、ファイルを他のソフトで開いていないか確認してください。");
+                return false;
+            }
+            Notify(InfoSeverity.Success, "不開示箇所のまとめを保存しました", Path.GetFileName(dest));
+            return true;
+        }
 
         // ================================================================== unexpected errors in user commands (ARCHITECTURE §13)
 
@@ -402,11 +437,35 @@ namespace Kuronuri.App
             if (e.Key == Key.Enter) { RunSearch(); e.Handled = true; }
         }
 
+        /// <summary>In multi-term mode Enter starts a new line, so Ctrl+Enter searches.</summary>
+        private void SearchBox_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control) { RunSearch(); e.Handled = true; }
+        }
+
         private void Search_Click(object sender, RoutedEventArgs e) => RunSearch();
+
+        /// <summary>Multi-term search (ARCHITECTURE §11.5): the box takes one term per line.</summary>
+        private void MultiCheck_Changed(object sender, RoutedEventArgs e)
+        {
+            bool multi = multiCheck.IsChecked == true;
+            searchBox.AcceptsReturn = multi;
+            searchBox.TextWrapping = TextWrapping.NoWrap;
+            searchBox.MinHeight = multi ? 96 : 0;
+            searchBox.MaxHeight = multi ? 200 : double.PositiveInfinity;
+            searchBox.VerticalScrollBarVisibility = multi ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+            searchBox.ToolTip = multi ? "1行に1つずつ語句を入れます（Ctrl+Enter で検索）" : "語句（全角・半角、大文字・小文字は区別しません）";
+            if (!multi && searchBox.Text.IndexOfAny(new[] { '\r', '\n' }) >= 0)
+                searchBox.Text = TextSearch.SplitTerms(searchBox.Text).FirstOrDefault() ?? "";
+            termColumn.Width = multi ? 80 : 0;
+            ClearSearch();
+            Dispatcher.BeginInvoke(new Action(() => FitColumn(searchList, previewColumn, 60)), DispatcherPriority.Loaded);
+        }
 
         private void Preset_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (presetCombo.SelectedItem is not ComboBoxItem it || it.Tag is not string pattern) return;
+            multiCheck.IsChecked = false;
             searchBox.Text = pattern;
             regexCheck.IsChecked = true;
             ignoreSpaceCheck.IsChecked = true;
@@ -428,12 +487,22 @@ namespace Kuronuri.App
             var s = _session;
             if (s == null || _busy) return;
             string pattern = searchBox.Text;
-            if (pattern.Trim().Length == 0) { searchStatus.Text = "検索する語句を入れてください。"; return; }
-            var opt = new TextSearchOptions { Regex = regexCheck.IsChecked == true, IgnoreWhitespace = ignoreSpaceCheck.IsChecked == true };
+            bool multi = multiCheck.IsChecked == true;
+            var terms = multi ? TextSearch.SplitTerms(pattern) : new List<string> { pattern };
+            if (multi ? terms.Count == 0 : pattern.Trim().Length == 0) { searchStatus.Text = multi ? "検索する語句を1行に1つずつ入れてください。" : "検索する語句を入れてください。"; return; }
+            var opt = new TextSearchOptions
+            {
+                Regex = regexCheck.IsChecked == true,
+                IgnoreWhitespace = ignoreSpaceCheck.IsChecked == true,
+                FoldVariants = variantCheck.IsChecked == true,
+            };
             if (opt.Regex)
             {
-                try { _ = new System.Text.RegularExpressions.Regex(pattern); }
-                catch (ArgumentException) { searchStatus.Text = "正規表現の書き方に誤りがあります。"; return; }
+                foreach (string term in terms)
+                {
+                    try { _ = new System.Text.RegularExpressions.Regex(term); }
+                    catch (ArgumentException) { searchStatus.Text = "正規表現の書き方に誤りがあります" + (multi ? "（" + term + "）" : "") + "。"; return; }
+                }
             }
             int pages = s.Pages.Count;
             var viewOrder = s.Layout.Order.ToArray();
@@ -449,7 +518,7 @@ namespace Kuronuri.App
                         token.ThrowIfCancellationRequested();
                         var t = s.ReadText(viewOrder[v]);
                         chars += t.Count;
-                        hits.AddRange(TextSearch.Find(t, pattern, opt));
+                        hits.AddRange(multi ? TextSearch.FindAll(t, terms, opt) : TextSearch.Find(t, pattern, opt));
                         progress.Report(v + 1);
                     }
                     return (hits, chars);
@@ -469,6 +538,14 @@ namespace Kuronuri.App
             else
                 searchStatus.Text = _searchRows.Count + " 件（" + _searchRows.Select(r => r.Page).Distinct().Count() + " ページ）" +
                                     (covered > 0 ? "、うち " + covered + " 件は黒塗り済み" : "");
+            if (multi && result.TextChars > 0)
+            {
+                // Terms that found nothing are listed, so a name missing from the document (or written differently) is noticed.
+                var found = new HashSet<string>(result.Hits.Where(h => h.Terms != null).SelectMany(h => h.Terms!));
+                var missing = terms.Where(term => !found.Contains(term)).ToList();
+                searchStatus.Text += "\n" + (terms.Count - missing.Count) + " / " + terms.Count + " 語が見つかりました。" +
+                                     (missing.Count > 0 ? "見つからなかった語句: " + string.Join("、", missing.Take(20)) + (missing.Count > 20 ? " ほか " + (missing.Count - 20) + " 語" : "") : "");
+            }
             searchApplyButton.IsEnabled = _searchRows.Count > 0;
         }
 

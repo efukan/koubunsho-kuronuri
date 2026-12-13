@@ -77,6 +77,10 @@ namespace Kuronuri.Core.Pdfium
         [DllImport(Dll)] public static extern int FPDFText_IsGenerated(IntPtr textPage, int index);
         [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFText_GetLooseCharBox(IntPtr textPage, int index, out FS_RECTF rect);
         [DllImport(Dll)] public static extern int FPDFPage_GetAnnotCount(IntPtr page);
+        [DllImport(Dll)] public static extern IntPtr FPDFPage_GetAnnot(IntPtr page, int index);
+        [DllImport(Dll)] public static extern void FPDFPage_CloseAnnot(IntPtr annot);
+        [DllImport(Dll)] public static extern int FPDFAnnot_GetSubtype(IntPtr annot);
+        public const int FPDF_ANNOT_LINK = 2, FPDF_ANNOT_POPUP = 16, FPDF_ANNOT_WIDGET = 20;
 
         // ---- fpdf_edit.h
         [DllImport(Dll)] public static extern IntPtr FPDF_CreateNewDocument();

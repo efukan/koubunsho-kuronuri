@@ -402,7 +402,9 @@ namespace Kuronuri.App
 
             if (dragPage) DrawPreviews(dc, k);   // the drag in progress
             dc.Pop();   // base -> view
-            foreach (var b in badges) DrawBadge(dc, b.Number, b.Code, b.Box.L, b.Box.T, k, b.Warn);   // upright, in view coordinates
+            // While peeking (Q held) the badges are hidden too, so the text under them can be read (ARCHITECTURE §11.4).
+            if (!v.Peek)
+                foreach (var b in badges) DrawBadge(dc, b.Number, b.Code, b.Box.L, b.Box.T, k, b.Warn);   // upright, in view coordinates
             dc.Pop();   // scale / offset
         }
 
