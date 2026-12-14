@@ -113,7 +113,7 @@ namespace Kuronuri.Core.Hybrid
                             double wd = op.Width, hd = op.Height;   // view size (user rotation applied)
                             PageRenderer.PixelSize(wd, hd, dpi, 60_000_000, out int wpx, out int hpx, out _, PageRenderer.MaxEncodableSide);
                             buf.Ensure((long)wpx * hpx * 4);
-                            PageRenderer.RenderFull(page, buf.Ptr, wpx, hpx, op.Rotation);
+                            PageRenderer.RenderFull(page, buf.Ptr, wpx, hpx, op.Rotation, src.Form);
                             bool color = JpegCodec.DetectColor(buf.Ptr, (long)wpx * hpx);
                             JpegCodec.Encode(buf.Ptr, gray, wpx, hpx, color, quality, jpeg);
                             int len = (int)jpeg.Length, comps = JpegCodec.Components(jpeg.GetBuffer(), len);

@@ -81,7 +81,7 @@ namespace Kuronuri.Core.Export
                             (wd, hd) = CoordMap.ViewSize(op.Rotation, wd, hd);
                             PageRenderer.PixelSize(wd, hd, opt.Dpi, opt.MaxPixelsPerPage, out int wpx, out int hpx, out double eff, PageRenderer.MaxEncodableSide);
                             buf.Ensure((long)wpx * hpx * 4);
-                            PageRenderer.RenderFull(page, buf.Ptr, wpx, hpx, op.Rotation);
+                            PageRenderer.RenderFull(page, buf.Ptr, wpx, hpx, op.Rotation, src.Form);
 
                             if (byPage.TryGetValue(i, out var shapes))
                             {

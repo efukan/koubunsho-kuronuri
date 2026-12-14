@@ -17,8 +17,32 @@ namespace Kuronuri.Core.Pdfium
         private IntPtr _fileAccess;
         private PdfiumNative.GetBlockCallback? _callback;   // must stay referenced while the document is open
         private Stream? _stream;
+        private IntPtr _form, _formInfo;
+        private bool _formTried;
 
         private PdfDoc() { }
+
+        /// <summary>
+        /// Form-fill handle for drawing form fields (<c>FPDF_FFLDraw</c>, ARCHITECTURE §3), or zero when the document has
+        /// no form. Created on first use. Every callback of FPDF_FORMFILLINFO is null, so no JavaScript, action, timer
+        /// or URI is ever run; the handle is only used to draw. Worker thread only.
+        /// </summary>
+        public IntPtr Form
+        {
+            get
+            {
+                EnsureOpen();
+                if (_formTried) return _form;
+                _formTried = true;
+                if (PdfiumNative.FPDF_GetFormType(Handle) == PdfiumNative.FORMTYPE_NONE) return IntPtr.Zero;
+                const int InfoBytes = 512;   // FPDF_FORMFILLINFO v1 is 136 bytes on x64; the rest stays zero
+                _formInfo = Marshal.AllocHGlobal(InfoBytes);
+                for (int i = 0; i < InfoBytes; i += 8) Marshal.WriteInt64(_formInfo, i, 0);
+                Marshal.WriteInt32(_formInfo, 0, 1);   // version = 1
+                _form = PdfiumNative.FPDFDOC_InitFormFillEnvironment(Handle, _formInfo);
+                return _form;
+            }
+        }
 
         public int PageCount
         {
@@ -151,6 +175,8 @@ namespace Kuronuri.Core.Pdfium
 
         public void Dispose()
         {
+            if (_form != IntPtr.Zero) { PdfiumNative.FPDFDOC_ExitFormFillEnvironment(_form); _form = IntPtr.Zero; }
+            if (_formInfo != IntPtr.Zero) { Marshal.FreeHGlobal(_formInfo); _formInfo = IntPtr.Zero; }
             if (Handle != IntPtr.Zero) { PdfiumNative.FPDF_CloseDocument(Handle); Handle = IntPtr.Zero; }
             if (_pin.IsAllocated) _pin.Free();
             if (_clearOnDispose != null) { Array.Clear(_clearOnDispose, 0, _clearOnDispose.Length); _clearOnDispose = null; }

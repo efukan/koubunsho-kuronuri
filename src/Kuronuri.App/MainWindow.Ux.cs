@@ -498,6 +498,9 @@ namespace Kuronuri.App
                     searchStatus.Text += "\n見つからなかった語句（" + missing.Count + " 語）: " + string.Join("、", missing.Take(10)) +
                                          (missing.Count > 10 ? " ほか " + (missing.Count - 10) + " 語" : "");
             }
+            var annotated = s.AnnotatedPages();
+            if (annotated.Count > 0)
+                searchStatus.Text += "\n注釈・フォームの入力欄に書かれた文字は検索の対象外です（" + Kuronuri.Core.Export.ExportPreflight.FormatPages(annotated) + " ページにあります）。目視で確認してください。";
             searchApplyButton.IsEnabled = _searchRows.Count > 0;
         }
 

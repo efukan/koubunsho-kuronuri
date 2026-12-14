@@ -65,6 +65,10 @@ namespace Kuronuri.Core.Pdfium
         // ---- fpdf_formfill.h
         public const int FORMTYPE_NONE = 0, FORMTYPE_ACRO_FORM = 1, FORMTYPE_XFA_FULL = 2, FORMTYPE_XFA_FOREGROUND = 3;
         [DllImport(Dll)] public static extern int FPDF_GetFormType(IntPtr document);
+        /// <param name="formInfo">FPDF_FORMFILLINFO (version 1, all callbacks null: no JavaScript, no actions, no timers).</param>
+        [DllImport(Dll)] public static extern IntPtr FPDFDOC_InitFormFillEnvironment(IntPtr document, IntPtr formInfo);
+        [DllImport(Dll)] public static extern void FPDFDOC_ExitFormFillEnvironment(IntPtr form);
+        [DllImport(Dll)] public static extern void FPDF_FFLDraw(IntPtr form, IntPtr bitmap, IntPtr page, int startX, int startY, int sizeX, int sizeY, int rotate, int flags);
 
         // ---- fpdf_doc.h / fpdf_text.h / fpdf_annot.h
         [DllImport(Dll)] public static extern uint FPDF_GetMetaText(IntPtr document, [MarshalAs(UnmanagedType.LPStr)] string tag, [Out] byte[]? buffer, uint buflen);
@@ -77,6 +81,12 @@ namespace Kuronuri.Core.Pdfium
         [DllImport(Dll)] public static extern int FPDFText_IsGenerated(IntPtr textPage, int index);
         [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFText_GetLooseCharBox(IntPtr textPage, int index, out FS_RECTF rect);
         [DllImport(Dll)] public static extern int FPDFPage_GetAnnotCount(IntPtr page);
+        [DllImport(Dll)] public static extern IntPtr FPDFPage_GetAnnot(IntPtr page, int index);
+        [DllImport(Dll)] public static extern void FPDFPage_CloseAnnot(IntPtr annot);
+        [DllImport(Dll)] public static extern int FPDFAnnot_GetSubtype(IntPtr annot);
+        [DllImport(Dll)] public static extern int FPDFAnnot_GetFlags(IntPtr annot);
+        public const int FPDF_ANNOT_LINK = 2, FPDF_ANNOT_POPUP = 16, FPDF_ANNOT_WIDGET = 20, FPDF_ANNOT_XFAWIDGET = 27;
+        public const int FPDF_ANNOT_FLAG_HIDDEN = 1 << 1;
 
         // ---- fpdf_edit.h
         [DllImport(Dll)] public static extern IntPtr FPDF_CreateNewDocument();

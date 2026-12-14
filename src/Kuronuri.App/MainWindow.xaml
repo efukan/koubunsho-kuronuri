@@ -482,7 +482,7 @@
               </StackPanel>
               <Button x:Name="searchApplyButton" Style="{StaticResource AccentButton}" Content="選んだ箇所を黒塗りにする" Margin="0,6,0,0" Padding="6,4" FontWeight="Bold" Click="SearchApply_Click" IsEnabled="False" />
               <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" FontSize="11"
-                         Text="文字情報のない部分（スキャン画像・図の中の文字など）は検索できません。黒塗り漏れがないか、必ず目視でも確認してください。" />
+                         Text="文字情報のない部分（スキャン画像・図の中の文字など）や、注釈（コメント・スタンプなど）・フォームの入力欄に書かれた文字は検索できません。黒塗り漏れがないか、必ず目視でも確認してください。" />
             </StackPanel>
             <ListView x:Name="searchList" SelectionMode="Single" SelectionChanged="SearchList_SelectionChanged" SizeChanged="SearchList_SizeChanged" BorderThickness="1" BorderBrush="{DynamicResource Stroke.Control}">
               <ListView.View>

@@ -244,7 +244,7 @@ namespace Kuronuri.Core.Printing
                     var (w, h) = CoordMap.ViewSize(op.Rotation, page.Width, page.Height);
                     PageRenderer.PixelSize(w, h, Dpi, 60_000_000, out int wpx, out int hpx, out _, PageRenderer.MaxEncodableSide);
                     _buf.Ensure((long)wpx * hpx * 4);
-                    PageRenderer.RenderFull(page.Handle, _buf.Ptr, wpx, hpx, op.Rotation);
+                    PageRenderer.RenderFull(page.Handle, _buf.Ptr, wpx, hpx, op.Rotation, _doc.Form);
                     if (!AfterRender(planIndex, _buf.Ptr, wpx, hpx, w, h)) throw new InvalidOperationException("burn verification failed");
                     var b = BitmapSource.Create(wpx, hpx, 96, 96, PixelFormats.Bgr32, null, _buf.Ptr, checked(wpx * hpx * 4), checked(wpx * 4));   // copies
                     b.Freeze();
@@ -472,7 +472,7 @@ namespace Kuronuri.Core.Printing
                     var (w, h) = CoordMap.ViewSize(op.Rotation, page.Width, page.Height);
                     PageRenderer.PixelSize(w, h, dpi, 20_000_000, out int wpx, out int hpx, out _, PageRenderer.MaxEncodableSide);
                     _buf.Ensure((long)wpx * hpx * 4);
-                    PageRenderer.RenderFull(page.Handle, _buf.Ptr, wpx, hpx, op.Rotation);
+                    PageRenderer.RenderFull(page.Handle, _buf.Ptr, wpx, hpx, op.Rotation, _doc.Form);
                     if (shapes != null && shapes.Count > 0)
                     {
                         if (Burner.Burn(_buf.Ptr, wpx, hpx, wpx / w, hpx / h, shapes, style) != 0)

@@ -64,6 +64,7 @@ namespace Kuronuri.Core.Tests
                 StandardData.Instance.Td.Bytes,
                 TextPdf.Build((new[] { "TEL 03-1234-5678", "Mail a@example.jp" }, 0), (new[] { "Rotated page" }, 90)),
                 EncryptedPdf.Build("", "owner"),
+                AnnotationScanTests.Build(),   // annotations and an AcroForm: exercises the form handle and FPDF_FFLDraw
             };
             var rnd = new Random(20261115);
             int opened = 0, rejected = 0, exported = 0, reviewOk = 0;
@@ -88,7 +89,8 @@ namespace Kuronuri.Core.Tests
                             {
                                 using var p = doc.LoadPage(i);
                                 infos.Add(new PageInfo(p.Width, p.Height, 0));
-                                using (Raster.Render(p.Handle, 24)) { }
+                                using (Raster.Render(p.Handle, 24, 0, doc.Form)) { }
+                                AnnotationScan.Scan(p.Handle);
                                 PageText.Read(doc, i);
                             }
                             if (pages == 0) return;
