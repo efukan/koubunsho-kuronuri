@@ -549,6 +549,20 @@
             </StackPanel>
             <TextBlock Margin="0,14,0,0" Foreground="{DynamicResource Text.Secondary}" TextWrapping="Wrap"
                        Text="PDF ファイルをこの画面にドラッグしても開けます。作業の途中は「確認用PDF」として保存すると、後から続きを作業できます。" />
+            <!-- Practice document (ARCHITECTURE §11.8): built in memory, no file is read or written. -->
+            <Border Margin="0,20,0,0" Padding="0,12,0,0" BorderBrush="{DynamicResource Stroke.Card}" BorderThickness="0,1,0,0">
+              <DockPanel>
+                <Button x:Name="practiceButton" DockPanel.Dock="Left" Style="{StaticResource SubtleButton}" Click="Practice_Click" Margin="-8,0,0,0" Padding="8,5"
+                        ToolTip="練習用の文書で試す: 架空の申請書などをメモリ上に作って開きます。ファイルは作りません">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE7BE;" FontFamily="{StaticResource IconFont}" FontSize="15" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource Accent.Text}" />
+                    <TextBlock Text="練習用の文書で試す" VerticalAlignment="Center" Foreground="{DynamicResource Accent.Text}" />
+                  </StackPanel>
+                </Button>
+                <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}"
+                           Text="初めての方へ: 架空の人名・住所が入った文書で、本物の文書を使わずに操作を試せます。" />
+              </DockPanel>
+            </Border>
           </StackPanel>
         </ScrollViewer>
       </Border>

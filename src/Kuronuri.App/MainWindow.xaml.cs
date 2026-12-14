@@ -516,7 +516,26 @@ namespace Kuronuri.App
             catch (Exception ex) when (Recoverable(ex)) { UnexpectedError("PDFを開けませんでした", ex); return; }
             if (loaded == null) return;
             SetSession(loaded);
+            ShowOpenedNotice(loaded);
+        }
 
+        /// <summary>Start screen: opens the fictional practice document built in memory (ARCHITECTURE §11.8).</summary>
+        private void Practice_Click(object sender, RoutedEventArgs e)
+        {
+            if (_busy || _session != null) return;
+            DocumentSession? loaded = null;
+            try
+            {
+                loaded = RunWithProgress("練習用の文書を用意しています…", null, token => _worker.Run(() => DocumentSession.LoadPractice(_worker, _settings.Style), token));
+            }
+            catch (Exception ex) when (Recoverable(ex)) { UnexpectedError("練習用の文書を開けませんでした", ex); return; }
+            if (loaded == null) return;
+            SetSession(loaded);
+            ShowOpenedNotice(loaded);
+        }
+
+        private void ShowOpenedNotice(DocumentSession loaded)
+        {
             var w = loaded.Warnings;
             var notes = new List<string>();
             if (w.Xfa) notes.Add("XFA フォームを含むため、内容が正しく表示されない可能性があります。画面と原本を見比べて確認してください。");
@@ -531,6 +550,11 @@ namespace Kuronuri.App
             string? action = guide ? "矩形で黒塗りする" : null;
             Action? toRect = guide ? () => SetTool(Tool.Rect) : (Action?)null;
             if (notes.Count > 0) Notify(InfoSeverity.Warning, "この PDF についてのお知らせ", string.Join("\n", notes) + (guide ? "\n" + GuideText : ""), action, toRect);
+            else if (loaded.Kind == SourceKind.Practice)
+                Notify(InfoSeverity.Info, "練習用の文書を開きました",
+                    "人名・住所・電話番号はすべて架空です。たとえば「高橋」を検索して黒塗りし、理由を付けてから「開示用PDFを作成」まで試してください。" +
+                    "3ページ目はスキャンした書類（画像）なので検索では見つかりません。矩形 (R) で塗ってください。" + (guide ? "\n" + GuideText : ""),
+                    "「高橋」を検索してみる", () => SearchFor("高橋"));
             else if (loaded.Kind == SourceKind.Review) Notify(InfoSeverity.Info, "確認用PDFを開きました", "保存したときの黒塗り箇所と理由から続きを作業できます。" + (guide ? "\n" + GuideText : ""), action, toRect);
             else if (guide) { Notify(InfoSeverity.Info, "PDFを開きました", GuideText, action, toRect); _guideNotice = true; }
         }
@@ -1103,7 +1127,7 @@ namespace Kuronuri.App
             stUnset.SetResourceReference(TextBlock.ForegroundProperty, unset > 0 ? "Text.Warn" : "Text.Primary");
             stState.Text = s.ReviewPath != null
                 ? "確認用PDF" + (s.IsModified ? "・変更あり（未保存）" : "・保存済み")
-                : "原本" + (s.IsModified ? "・変更あり（未保存）" : "・変更なし");
+                : (s.Kind == SourceKind.Practice ? "練習用" : "原本") + (s.IsModified ? "・変更あり（未保存）" : "・変更なし");
             Title = AppInfo.NameWithVersion + " - " + Path.GetFileName(s.ReviewPath ?? s.OriginalPath ?? s.DisplayFileName) + (s.IsModified ? " *" : "");
         }
 

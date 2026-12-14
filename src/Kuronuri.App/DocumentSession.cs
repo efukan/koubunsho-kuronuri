@@ -10,7 +10,8 @@ using Kuronuri.Core.Rendering;
 
 namespace Kuronuri.App
 {
-    public enum SourceKind { Original, Review }
+    /// <summary>Where the document came from. Practice: the fictional document built in memory (ARCHITECTURE §11.8).</summary>
+    public enum SourceKind { Original, Review, Practice }
 
     /// <summary>Things the user should be told once after opening (ARCHITECTURE §14).</summary>
     public sealed class OpenWarnings
@@ -32,12 +33,12 @@ namespace Kuronuri.App
         public static string AppVersion => AppInfo.Version;
         public const long LargeOriginalBytes = 300L * 1024 * 1024;
 
-        private DocumentSession(PdfiumWorker worker, PdfDoc doc, SourceKind kind, string path, byte[]? originalBytes,
+        private DocumentSession(PdfiumWorker worker, PdfDoc doc, SourceKind kind, string? path, byte[]? originalBytes,
             OriginalInfo original, List<PageInfo> pages, RedactionStyle style)
         {
             Worker = worker; Doc = doc; Kind = kind; OriginalBytes = originalBytes; Original = original; Pages = pages;
             Style = style; _savedStyle = style;
-            if (kind == SourceKind.Original) OriginalPath = path; else ReviewPath = path;
+            if (kind == SourceKind.Original) OriginalPath = path; else if (kind == SourceKind.Review) ReviewPath = path;
             Undo = new UndoStack(Items);
         }
 
@@ -45,13 +46,13 @@ namespace Kuronuri.App
         public PdfDoc Doc { get; }
         public SourceKind Kind { get; }
 
-        /// <summary>The original PDF on disk (null when the document came from a review PDF). Never written.</summary>
+        /// <summary>The original PDF on disk (null when the document came from a review PDF or is the practice document). Never written.</summary>
         public string? OriginalPath { get; }
 
         /// <summary>The review PDF this session was loaded from or last saved to ("上書き保存" target).</summary>
         public string? ReviewPath { get; set; }
 
-        /// <summary>The original bytes when they came from a review PDF (zero-cleared on Dispose).</summary>
+        /// <summary>The original bytes when they came from a review PDF or are the practice document (zero-cleared on Dispose).</summary>
         public byte[]? OriginalBytes { get; }
 
         public OriginalInfo Original { get; }
@@ -77,7 +78,15 @@ namespace Kuronuri.App
         /// <summary>Display name used in the title bar and default output names.</summary>
         public string DisplayFileName => Original.FileName;
 
-        public string? Folder => Path.GetDirectoryName(OriginalPath ?? ReviewPath ?? "");
+        /// <summary>Initial folder of the save dialogs; null (the dialog's default) for the practice document until it is saved.</summary>
+        public string? Folder
+        {
+            get
+            {
+                string? p = OriginalPath ?? ReviewPath;
+                return p == null ? null : Path.GetDirectoryName(p);
+            }
+        }
 
         /// <summary>Content identity of the original PDF so it cannot be overwritten even when opened via a review PDF.</summary>
         public Kuronuri.Core.Export.FileSignature OriginalSignature =>
@@ -197,6 +206,33 @@ namespace Kuronuri.App
             }
         }
 
+        /// <summary>
+        /// Worker thread. Opens the practice document (ARCHITECTURE §11.8): built in memory, no file is read or written.
+        /// </summary>
+        public static DocumentSession LoadPractice(PdfiumWorker worker, RedactionStyle defaultStyle = RedactionStyle.Black)
+        {
+            if (!worker.IsWorkerThread) throw new InvalidOperationException("must run on the PDFium worker");
+            byte[] bytes = Kuronuri.Core.Practice.PracticePdf.Build();
+            PdfDoc? doc = null;
+            try
+            {
+                doc = PdfDoc.FromBytes(bytes, clearOnDispose: true);
+                var pages = ReadPages(doc, out var annots);
+                var info = new OriginalInfo(ReviewFile.Sha256Hex(bytes), bytes.LongLength, Kuronuri.Core.Practice.PracticePdf.FileName);
+                var s = new DocumentSession(worker, doc, SourceKind.Practice, null, bytes, info, pages, defaultStyle);
+                s.Items.ResetLayout(PageLayout.Identity(pages.Count));
+                s.Undo.Clear();
+                s.Warnings = ReadWarnings(doc, annots);
+                return s;
+            }
+            catch
+            {
+                if (doc != null) doc.Dispose();
+                else Array.Clear(bytes, 0, bytes.Length);
+                throw;
+            }
+        }
+
         /// <summary>Page sizes, and the annotations on each page read in the same pass (each page is loaded once).</summary>
         private static List<PageInfo> ReadPages(PdfDoc doc, out Kuronuri.Core.Text.PageAnnotKinds[] annots)
         {
@@ -277,7 +313,7 @@ namespace Kuronuri.App
             renderer?.Dispose();
             Worker.Run(() =>
             {
-                Doc.Dispose();   // also zero-clears OriginalBytes when they came from a review PDF
+                Doc.Dispose();   // also zero-clears OriginalBytes (review PDF or practice document)
             });
         }
     }

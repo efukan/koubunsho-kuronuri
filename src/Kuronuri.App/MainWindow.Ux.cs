@@ -401,6 +401,16 @@ namespace Kuronuri.App
             Dispatcher.BeginInvoke(new Action(() => { searchBox.Focus(); searchBox.SelectAll(); }), DispatcherPriority.Input);
         }
 
+        /// <summary>Opens the search panel and searches for one plain term (the practice document's notice, §11.8).</summary>
+        private void SearchFor(string term)
+        {
+            showList.IsChecked = true;
+            sidePanel.SelectedItem = searchTab;
+            searchBox.Text = term;
+            regexCheck.IsChecked = false;
+            RunSearch();
+        }
+
         /// <summary>Enter searches; Shift+Enter starts a new line (one term per line, §11.5).</summary>
         private void SearchBox_PreviewKeyDown(object sender, KeyEventArgs e)
         {
