@@ -401,9 +401,10 @@ namespace Kuronuri.App
             Dispatcher.BeginInvoke(new Action(() => { searchBox.Focus(); searchBox.SelectAll(); }), DispatcherPriority.Input);
         }
 
-        private void SearchBox_KeyDown(object sender, KeyEventArgs e)
+        /// <summary>Enter searches; Shift+Enter starts a new line (one term per line, §11.5).</summary>
+        private void SearchBox_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            if (e.Key == Key.Enter) { RunSearch(); e.Handled = true; }
+            if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0) { RunSearch(); e.Handled = true; }
         }
 
         private void Search_Click(object sender, RoutedEventArgs e) => RunSearch();
@@ -431,18 +432,25 @@ namespace Kuronuri.App
         {
             var s = _session;
             if (s == null || _busy) return;
-            string pattern = searchBox.Text;
-            if (pattern.Trim().Length == 0) { searchStatus.Text = "検索する語句を入れてください。"; return; }
             var opt = new TextSearchOptions
             {
                 Regex = regexCheck.IsChecked == true,
                 IgnoreWhitespace = ignoreSpaceCheck.IsChecked == true,
                 FoldVariants = foldVariantsCheck.IsChecked == true,
             };
+            var terms = TextSearch.SplitTerms(searchBox.Text, opt.Regex);
+            if (terms.Count == 0) { searchStatus.Text = "検索する語句を入れてください。"; return; }
             if (opt.Regex)
             {
-                try { _ = new System.Text.RegularExpressions.Regex(pattern); }
-                catch (ArgumentException) { searchStatus.Text = "正規表現の書き方に誤りがあります。"; return; }
+                for (int k = 0; k < terms.Count; k++)
+                {
+                    try { _ = new System.Text.RegularExpressions.Regex(terms[k]); }
+                    catch (ArgumentException)
+                    {
+                        searchStatus.Text = terms.Count == 1 ? "正規表現の書き方に誤りがあります。" : "正規表現の書き方に誤りがあります（" + (k + 1) + " つ目のパターン）。";
+                        return;
+                    }
+                }
             }
             int pages = s.Pages.Count;
             var viewOrder = s.Layout.Order.ToArray();
@@ -458,7 +466,7 @@ namespace Kuronuri.App
                         token.ThrowIfCancellationRequested();
                         var t = s.ReadText(viewOrder[v]);
                         chars += t.Count;
-                        hits.AddRange(TextSearch.Find(t, pattern, opt));
+                        hits.AddRange(TextSearch.FindAll(t, terms, opt));
                         progress.Report(v + 1);
                     }
                     return (hits, chars);
@@ -478,6 +486,18 @@ namespace Kuronuri.App
             else
                 searchStatus.Text = _searchRows.Count + " 件（" + _searchRows.Select(r => r.Page).Distinct().Count() + " ページ）" +
                                     (covered > 0 ? "、うち " + covered + " 件は黒塗り済み" : "");
+            if (result.TextChars > 0 && terms.Count > 1)
+            {
+                var hitTerms = new HashSet<int>(result.Hits.SelectMany(h => h.Terms));
+                var missing = Enumerable.Range(0, terms.Count).Where(k => !hitTerms.Contains(k)).Select(k => terms[k]).ToList();
+                if (_searchRows.Count == 0)
+                    searchStatus.Text = "どの語句も見つかりませんでした（" + terms.Count + " 語）。";
+                else
+                    searchStatus.Text = terms.Count + " 語で " + searchStatus.Text;
+                if (missing.Count > 0 && _searchRows.Count > 0)
+                    searchStatus.Text += "\n見つからなかった語句（" + missing.Count + " 語）: " + string.Join("、", missing.Take(10)) +
+                                         (missing.Count > 10 ? " ほか " + (missing.Count - 10) + " 語" : "");
+            }
             searchApplyButton.IsEnabled = _searchRows.Count > 0;
         }
 

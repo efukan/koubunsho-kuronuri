@@ -24,9 +24,9 @@ namespace Kuronuri.Core.Text
     /// <summary>One search hit: a run of characters on one page and the rectangles that cover it.</summary>
     public sealed class TextHit
     {
-        public TextHit(int page, int first, int last, string preview, IReadOnlyList<RectShape> rects)
+        public TextHit(int page, int first, int last, string preview, IReadOnlyList<RectShape> rects, IReadOnlyList<int>? terms = null)
         {
-            Page = page; First = first; Last = last; Preview = preview; Rects = rects;
+            Page = page; First = first; Last = last; Preview = preview; Rects = rects; Terms = terms ?? new[] { 0 };
         }
 
         public int Page { get; }
@@ -34,6 +34,8 @@ namespace Kuronuri.Core.Text
         public int Last { get; }
         public string Preview { get; }
         public IReadOnlyList<RectShape> Rects { get; }
+        /// <summary>Indexes (into the pattern list given to <see cref="TextSearch.FindAll"/>) of the terms that matched here; ascending.</summary>
+        public IReadOnlyList<int> Terms { get; }
     }
 
     /// <summary>Text search over <see cref="PageText"/> (ARCHITECTURE §11.5). Pure; no PDFium calls.</summary>
@@ -102,39 +104,86 @@ namespace Kuronuri.Core.Text
             return o.IgnoreWhitespace ? new string(p.Where(ch => !char.IsWhiteSpace(ch)).ToArray()) : p;
         }
 
+        /// <summary>
+        /// The terms of a multi-line search box: one term per line, empty lines dropped, duplicates removed (first one kept).
+        /// Plain terms are trimmed (trailing tabs pasted from a spreadsheet); regular expressions are kept as typed.
+        /// </summary>
+        public static List<string> SplitTerms(string? text, bool regex)
+        {
+            var terms = new List<string>();
+            if (string.IsNullOrEmpty(text)) return terms;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var line in text!.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None))
+            {
+                if (line.Trim().Length == 0) continue;
+                string term = regex ? line : line.Trim();
+                if (seen.Add(term)) terms.Add(term);
+            }
+            return terms;
+        }
+
         /// <exception cref="ArgumentException">Invalid regular expression.</exception>
-        public static List<TextHit> Find(PageText t, string pattern, TextSearchOptions o)
+        public static List<TextHit> Find(PageText t, string pattern, TextSearchOptions o) => FindAll(t, new[] { pattern }, o);
+
+        /// <summary>
+        /// Searches one page for several terms at once (§11.5). Hits of different terms (or of one term) that share a source
+        /// character are merged into one hit, so that no character gets two items; <see cref="TextHit.Terms"/> tells which terms
+        /// matched. Hits are in reading order (<see cref="TextHit.First"/>).
+        /// </summary>
+        /// <exception cref="ArgumentException">Invalid regular expression.</exception>
+        public static List<TextHit> FindAll(PageText t, IReadOnlyList<string> patterns, TextSearchOptions o)
         {
             var hits = new List<TextHit>();
-            string p = PreparePattern(pattern, o);
-            if (p.Length == 0 || t.Count == 0) return hits;
+            if (patterns == null || t.Count == 0) return hits;
+            var prepared = patterns.Select(p => PreparePattern(p, o)).ToArray();
+            if (prepared.All(p => p.Length == 0)) return hits;
             var (text, map) = BuildIndex(t, o.IgnoreWhitespace, o.FoldVariants);
             if (text.Length == 0) return hits;
 
-            var spans = new List<(int Start, int End)>();
-            if (o.Regex)
+            // Matches as ranges of source characters (inclusive), tagged with the term.
+            var found = new List<(int First, int Last, int Term)>();
+            for (int k = 0; k < prepared.Length; k++)
             {
-                var rx = new Regex(p, RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, o.RegexTimeout);
-                try
+                string p = prepared[k];
+                if (p.Length == 0) continue;
+                if (o.Regex)
                 {
-                    for (var m = rx.Match(text); m.Success; m = m.NextMatch())
-                        if (m.Length > 0) spans.Add((m.Index, m.Index + m.Length));
+                    var rx = new Regex(p, RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, o.RegexTimeout);
+                    try
+                    {
+                        for (var m = rx.Match(text); m.Success; m = m.NextMatch())
+                            if (m.Length > 0) found.Add((map[m.Index], map[m.Index + m.Length - 1], k));
+                    }
+                    catch (RegexMatchTimeoutException) { /* keep what was found before the time limit */ }
                 }
-                catch (RegexMatchTimeoutException) { /* keep what was found before the time limit */ }
+                else
+                {
+                    for (int at = text.IndexOf(p, StringComparison.Ordinal); at >= 0; at = text.IndexOf(p, at + p.Length, StringComparison.Ordinal))
+                        found.Add((map[at], map[at + p.Length - 1], k));
+                }
             }
-            else
+            if (found.Count == 0) return hits;
+
+            // Merge overlapping ranges (adjacent ones stay separate, as repeated hits of one term do).
+            found.Sort((a, b) => a.First != b.First ? a.First.CompareTo(b.First) : b.Last.CompareTo(a.Last));
+            var merged = new List<(int First, int Last, SortedSet<int> Terms)>();
+            foreach (var f in found)
             {
-                for (int at = text.IndexOf(p, StringComparison.Ordinal); at >= 0; at = text.IndexOf(p, at + p.Length, StringComparison.Ordinal))
-                    spans.Add((at, at + p.Length));
+                if (merged.Count > 0 && f.First <= merged[merged.Count - 1].Last)
+                {
+                    var cur = merged[merged.Count - 1];
+                    cur.Terms.Add(f.Term);
+                    if (f.Last > cur.Last) merged[merged.Count - 1] = (cur.First, f.Last, cur.Terms);
+                }
+                else merged.Add((f.First, f.Last, new SortedSet<int> { f.Term }));
             }
 
-            foreach (var (s, e) in spans)
+            foreach (var (first, last, terms) in merged)
             {
-                int first = map[s], last = map[e - 1];
                 var rects = TextRects.ForRange(t, first, last);
                 if (rects.Count == 0) continue;   // characters without boxes (e.g. hidden text with no geometry)
                 string preview = (first > PreviewContext ? "…" : "") + t.Slice(first - PreviewContext, last + PreviewContext) + (last + PreviewContext < t.Count - 1 ? "…" : "");
-                hits.Add(new TextHit(t.PageIndex, first, last, preview, rects));
+                hits.Add(new TextHit(t.PageIndex, first, last, preview, rects, terms.ToArray()));
             }
             return hits;
         }

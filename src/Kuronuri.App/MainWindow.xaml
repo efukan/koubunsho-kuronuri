@@ -459,9 +459,13 @@
           <DockPanel Margin="6">
             <StackPanel DockPanel.Dock="Top">
               <DockPanel>
-                <Button DockPanel.Dock="Right" Content="検索" Width="56" Margin="4,0,0,0" Click="Search_Click" />
-                <TextBox x:Name="searchBox" KeyDown="SearchBox_KeyDown" ToolTip="語句（全角・半角、大文字・小文字は区別しません）" />
+                <Button DockPanel.Dock="Right" Content="検索" Width="56" Margin="4,0,0,0" VerticalAlignment="Top" Click="Search_Click" />
+                <TextBox x:Name="searchBox" PreviewKeyDown="SearchBox_PreviewKeyDown" AcceptsReturn="True" TextWrapping="NoWrap"
+                         MaxHeight="110" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                         ToolTip="語句（全角・半角、大文字・小文字は区別しません）。1行に1つずつ入れると、まとめて検索します。Enter で検索、Shift+Enter で改行。" />
               </DockPanel>
+              <TextBlock Margin="0,3,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Text.Secondary}" FontSize="11"
+                         Text="複数の語句は1行に1つずつ（Shift+Enter で改行、名簿の貼り付けも可）。" />
               <WrapPanel Margin="0,6,0,0">
                 <ComboBox x:Name="presetCombo" Width="150" Margin="0,0,0,4" SelectionChanged="Preset_SelectionChanged" ToolTip="定型のパターンで検索します" />
                 <CheckBox x:Name="regexCheck" Content="正規表現" Margin="8,0,0,4" VerticalAlignment="Center" />
