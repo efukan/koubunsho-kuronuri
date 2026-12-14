@@ -15,6 +15,9 @@ namespace Kuronuri.Core.Text
         /// <summary>The pattern is a .NET regular expression applied to the normalized text.</summary>
         public bool Regex;
 
+        /// <summary>Kanji variants are folded to one representative before matching (髙→高, 﨑→崎; §11.5, <see cref="VariantFold"/>).</summary>
+        public bool FoldVariants = true;
+
         public TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
     }
 
@@ -73,8 +76,9 @@ namespace Kuronuri.Core.Text
 
         private static bool IsSpace(string c) => c.Length == 0 || c.All(char.IsWhiteSpace);
 
-        /// <summary>The normalized page text and, for every UTF-16 unit of it, the index of the source character.</summary>
-        public static (string Text, int[] Map) BuildIndex(PageText t, bool ignoreWhitespace)
+        /// <summary>The normalized page text and, for every UTF-16 unit of it, the index of the source character.
+        /// Variation selectors are always dropped; kanji variants are folded when <paramref name="foldVariants"/> is true.</summary>
+        public static (string Text, int[] Map) BuildIndex(PageText t, bool ignoreWhitespace, bool foldVariants = true)
         {
             var sb = new StringBuilder();
             var map = new List<int>();
@@ -82,7 +86,7 @@ namespace Kuronuri.Core.Text
             {
                 string c = t.Chars[i];
                 if (c.Length == 0 || (ignoreWhitespace && IsSpace(c))) continue;
-                string n = Normalize(c);
+                string n = VariantFold.Fold(Normalize(c), foldVariants);
                 if (n.Length == 0 || (ignoreWhitespace && IsSpace(n))) continue;
                 sb.Append(n);
                 for (int k = 0; k < n.Length; k++) map.Add(i);
@@ -93,8 +97,8 @@ namespace Kuronuri.Core.Text
         public static string PreparePattern(string? pattern, TextSearchOptions o)
         {
             if (string.IsNullOrEmpty(pattern)) return "";
-            if (o.Regex) return pattern!;
-            string p = Normalize(pattern!);
+            if (o.Regex) return VariantFold.Fold(pattern, o.FoldVariants);   // kanji never overlap regex syntax
+            string p = VariantFold.Fold(Normalize(pattern!), o.FoldVariants);
             return o.IgnoreWhitespace ? new string(p.Where(ch => !char.IsWhiteSpace(ch)).ToArray()) : p;
         }
 
@@ -104,7 +108,7 @@ namespace Kuronuri.Core.Text
             var hits = new List<TextHit>();
             string p = PreparePattern(pattern, o);
             if (p.Length == 0 || t.Count == 0) return hits;
-            var (text, map) = BuildIndex(t, o.IgnoreWhitespace);
+            var (text, map) = BuildIndex(t, o.IgnoreWhitespace, o.FoldVariants);
             if (text.Length == 0) return hits;
 
             var spans = new List<(int Start, int End)>();

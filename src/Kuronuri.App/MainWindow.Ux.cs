@@ -433,7 +433,12 @@ namespace Kuronuri.App
             if (s == null || _busy) return;
             string pattern = searchBox.Text;
             if (pattern.Trim().Length == 0) { searchStatus.Text = "検索する語句を入れてください。"; return; }
-            var opt = new TextSearchOptions { Regex = regexCheck.IsChecked == true, IgnoreWhitespace = ignoreSpaceCheck.IsChecked == true };
+            var opt = new TextSearchOptions
+            {
+                Regex = regexCheck.IsChecked == true,
+                IgnoreWhitespace = ignoreSpaceCheck.IsChecked == true,
+                FoldVariants = foldVariantsCheck.IsChecked == true,
+            };
             if (opt.Regex)
             {
                 try { _ = new System.Text.RegularExpressions.Regex(pattern); }

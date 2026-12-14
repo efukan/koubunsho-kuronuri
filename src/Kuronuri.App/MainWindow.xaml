@@ -466,6 +466,8 @@
                 <ComboBox x:Name="presetCombo" Width="150" Margin="0,0,0,4" SelectionChanged="Preset_SelectionChanged" ToolTip="定型のパターンで検索します" />
                 <CheckBox x:Name="regexCheck" Content="正規表現" Margin="8,0,0,4" VerticalAlignment="Center" />
                 <CheckBox x:Name="ignoreSpaceCheck" Content="空白を無視" Margin="8,0,0,4" VerticalAlignment="Center" IsChecked="True" />
+                <CheckBox x:Name="foldVariantsCheck" Content="異体字をまとめる" Margin="8,0,0,4" VerticalAlignment="Center" IsChecked="True"
+                          ToolTip="髙と高、﨑と崎、邊・邉と辺、齋と斎、濱・濵と浜 などを同じ字として検索します。斎と斉のように別の字はまとめません。" />
               </WrapPanel>
               <TextBlock x:Name="searchStatus" Margin="0,6,0,4" TextWrapping="Wrap" />
             </StackPanel>
