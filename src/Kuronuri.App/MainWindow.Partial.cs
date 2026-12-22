@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Input;
 using Kuronuri.Core.Model;
@@ -34,22 +35,29 @@ namespace Kuronuri.App
             var layout = s.Layout;
             try
             {
-                var unread = PartialPaint.PagesToRead(items, layout).Where(p => s.CachedText(p) == null).ToList();
-                if (unread.Count > 0)
-                    RunWithProgress("塗り半端を調べています…", unread.Count, (token, progress) => _worker.Run(() =>
-                    {
-                        for (int i = 0; i < unread.Count; i++)
-                        {
-                            token.ThrowIfCancellationRequested();
-                            s.ReadText(unread[i]);
-                            progress.Report(i + 1);
-                        }
-                        return true;
-                    }, token));
+                ReadTexts(s, PartialPaint.PagesToRead(items, layout), "塗り半端を調べています…");
                 return (false, PartialPaint.Check(items, layout, p => s.CachedText(p)!));
             }
             catch (OperationCanceledException) { return (true, null); }
             catch (Exception ex) when (Recoverable(ex)) { return (false, null); }
+        }
+
+        /// <summary>Reads the text of the given original pages that is not in memory yet, so that CachedText has it.</summary>
+        /// <exception cref="OperationCanceledException">The user stopped it.</exception>
+        private void ReadTexts(DocumentSession s, IEnumerable<int> pages, string title)
+        {
+            var unread = pages.Distinct().Where(p => s.CachedText(p) == null).ToList();
+            if (unread.Count == 0) return;
+            RunWithProgress(title, unread.Count, (token, progress) => _worker.Run(() =>
+            {
+                for (int i = 0; i < unread.Count; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    s.ReadText(unread[i]);
+                    progress.Report(i + 1);
+                }
+                return true;
+            }, token));
         }
 
         /// <summary>Goes to the next / previous spot, checked anew so that what has been fixed is not visited again.</summary>

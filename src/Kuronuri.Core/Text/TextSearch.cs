@@ -87,10 +87,10 @@ namespace Kuronuri.Core.Text
             }
         }
 
-        private static bool IsSpace(string c) => c.Length == 0 || c.All(char.IsWhiteSpace);
+        internal static bool IsSpace(string c) => c.Length == 0 || c.All(char.IsWhiteSpace);
 
         /// <summary>Combining marks and the half-width (semi-)voiced sound marks: they belong to the character before them.</summary>
-        private static bool JoinsPrevious(string c)
+        internal static bool JoinsPrevious(string c)
         {
             if (c.Length == 0) return false;
             if (c[0] == '\uFF9E' || c[0] == '\uFF9F') return true;

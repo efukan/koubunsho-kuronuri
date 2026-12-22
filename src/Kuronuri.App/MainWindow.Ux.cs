@@ -318,6 +318,7 @@ namespace Kuronuri.App
             menu.Items.Add(MenuEntry("分割", () => Cmd.Split.Execute(null, this), sel.Count == 1 && EditOps.CanSplit(sel[0]), "Ctrl+Shift+G"));
             menu.Items.Add(MenuEntry("削除", DeleteSelection, true, "Delete"));
             menu.Items.Add(new Separator());
+            menu.Items.Add(MenuEntry("この文字をほかの場所でも探す", FindElsewhere));
             menu.Items.Add(MenuEntry("箇所リストで表示", () =>
             {
                 showList.IsChecked = true;
@@ -406,6 +407,7 @@ namespace Kuronuri.App
         {
             showList.IsChecked = true;
             sidePanel.SelectedItem = searchTab;
+            _boxOrigins = null;
             searchBox.Text = term;
             regexCheck.IsChecked = false;
             RunSearch();
@@ -422,6 +424,7 @@ namespace Kuronuri.App
         private void Preset_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (presetCombo.SelectedItem is not ComboBoxItem it || it.Tag is not string pattern) return;
+            _boxOrigins = null;
             searchBox.Text = pattern;
             regexCheck.IsChecked = true;
             ignoreSpaceCheck.IsChecked = true;
@@ -432,13 +435,16 @@ namespace Kuronuri.App
         private void ClearSearch()
         {
             _searchRows.Clear();
+            _rowOrigins = null;
+            _rowTerms = new List<string>();
             _searchHighlight = new RectShape[0];
             _searchHighlightPage = -1;
             searchStatus.Text = "";
             searchApplyButton.IsEnabled = false;
         }
 
-        private void RunSearch()
+        /// <param name="extraNote">Shown at the end of the result line of this search only.</param>
+        private void RunSearch(string? extraNote = null)
         {
             var s = _session;
             if (s == null || _busy) return;
@@ -487,15 +493,21 @@ namespace Kuronuri.App
             catch (Exception ex) when (Recoverable(ex)) { UnexpectedError("検索できませんでした", ex); return; }
 
             ClearSearch();
+            _rowTerms = terms;
+            // A search edited by hand keeps the sources of the lines left as they were; patterns are not words.
+            _rowOrigins = !opt.Regex && _boxOrigins != null && terms.Any(_boxOrigins.Has) ? _boxOrigins : null;
             var items = s.Items.Items.ToList();
-            foreach (var h in result.Hits) _searchRows.Add(new SearchHitVM(h, TextSearch.IsCovered(h, items), s.ViewOf(h.Page) + 1));
-            int covered = _searchRows.Count(r => r.Covered);
+            var sources = SearchSources(s);
+            foreach (var h in result.Hits)
+                _searchRows.Add(new SearchHitVM(h, TextSearch.IsCovered(h, items), s.ViewOf(h.Page) + 1, CoveredText.IsUnder(h, sources)));
+            int source = _searchRows.Count(r => r.Source), covered = _searchRows.Count(r => r.Covered && !r.Source);
             if (result.TextChars == 0)
                 searchStatus.Text = "この文書には文字情報がありません（スキャン画像の可能性があります）。検索は使えないため、目視で黒塗りしてください。";
             else if (_searchRows.Count == 0)
                 searchStatus.Text = result.Unlocated.Count > 0 ? "一覧に出せる当たりはありません。" : "見つかりませんでした。";
             else
                 searchStatus.Text = _searchRows.Count + " 件（" + _searchRows.Select(r => r.Page).Distinct().Count() + " ページ）" +
+                                    (source > 0 ? "、うち " + source + " 件は元の箇所" : "") +
                                     (covered > 0 ? "、うち " + covered + " 件は黒塗り済み" : "");
             if (result.TextChars > 0 && terms.Count > 1)
             {
@@ -508,6 +520,14 @@ namespace Kuronuri.App
                     searchStatus.Text += "\n見つからなかった語句（" + missing.Count + " 語）: " + string.Join("、", missing.Take(10)) +
                                          (missing.Count > 10 ? " ほか " + (missing.Count - 10) + " 語" : "");
             }
+            if (_rowOrigins != null)
+            {
+                var only = SearchNotes.OnlyAtSource(terms, _rowOrigins, result.Hits, result.Unlocated, h => CoveredText.IsUnder(h, sources));
+                if (only != null) searchStatus.Text += "\n" + only;
+                if (_searchRows.Any(r => !r.Done)) searchStatus.Text += "\n黒塗りにすると、元の箇所の理由を引き継ぎます" +
+                    (terms.All(_rowOrigins.Has) ? "。" : "（検索欄で直した語には「現在の理由」が付きます）。");
+            }
+            if (extraNote != null) searchStatus.Text += "\n" + extraNote;
             int incomplete = _searchRows.Count(r => r.Hit.Incomplete);
             if (incomplete > 0) searchStatus.Text += "\n" + SearchNotes.Incomplete(incomplete);
             if (result.Unlocated.Count > 0)
@@ -525,15 +545,17 @@ namespace Kuronuri.App
             var s = _session;
             if (s == null || _searchRows.Count == 0) return;
             var items = s.Items.Items.ToList();
+            var sources = SearchSources(s);
             foreach (var r in _searchRows)
             {
-                bool c = TextSearch.IsCovered(r.Hit, items);
-                if (c && !r.Covered) r.Selected = false;
+                bool c = TextSearch.IsCovered(r.Hit, items), from = CoveredText.IsUnder(r.Hit, sources);
+                if ((c || from) && !r.Done) r.Selected = false;
                 r.Covered = c;
+                r.Source = from;
             }
         }
 
-        private void SearchSelectAll_Click(object sender, RoutedEventArgs e) { foreach (var r in _searchRows) r.Selected = !r.Covered; }
+        private void SearchSelectAll_Click(object sender, RoutedEventArgs e) { foreach (var r in _searchRows) r.Selected = !r.Done; }
         private void SearchSelectNone_Click(object sender, RoutedEventArgs e) { foreach (var r in _searchRows) r.Selected = false; }
 
         private void SearchList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -552,12 +574,19 @@ namespace Kuronuri.App
             if (s == null || _busy) return;
             var chosen = _searchRows.Where(r => r.Selected).ToList();
             if (chosen.Count == 0) { searchStatus.Text = "黒塗りにするヒットを選んでください。"; return; }
-            var newItems = chosen.Select(r => TextSearch.ToItem(r.Hit, _currentReason)).ToList();
+            var newItems = chosen.Select(r => TextSearch.ToItem(r.Hit, ReasonForHit(s, r.Hit))).ToList();
+            bool inherited = _rowOrigins != null, edited = inherited && chosen.Any(r => r.Hit.Terms.Any(k => !_rowOrigins!.Has(_rowTerms[k])));
             Execute(new CompositeCommand(newItems.Select(i => (EditCommand)new AddItemCommand(i))));
             foreach (var r in chosen) r.Selected = false;   // a "要確認" row never turns "済": do not add it twice
             s.Select(newItems.Select(i => i.Id));
             _searchHighlight = new RectShape[0];
-            Notify(InfoSeverity.Success, newItems.Count + " 箇所を黒塗りにしました", "理由は「" + (_currentReason == null ? "未設定" : ItemRow.Describe(_currentReason)) + "」で追加しました。", "元に戻す", () => Cmd.Undo.Execute(null, this));
+            string message = inherited
+                ? "理由は元の箇所から引き継ぎました" + (edited ? "。検索欄で直した語は「現在の理由」です" : "") + "（" +
+                  string.Join("、", newItems.GroupBy(i => i.Reason).Select(g => ReasonName(g.Key) + " " + g.Count() + " 件")) + "）。"
+                : "理由は「" + ReasonName(_currentReason) + "」で追加しました。";
+            Notify(InfoSeverity.Success, newItems.Count + " 箇所を黒塗りにしました", message, "元に戻す", () => Cmd.Undo.Execute(null, this));
+
+            static string ReasonName(Reason? r) => r == null ? "未設定" : ItemRow.Describe(r);
         }
 
         // ================================================================== window layout (settings.json "window")

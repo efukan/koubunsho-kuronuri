@@ -586,6 +586,7 @@ namespace Kuronuri.App
             _syncing = false;
 
             ClearSearch();
+            ForgetFoundWords();
             _partialMark = null; _partialFrom = null;
             startScreen.Visibility = Visibility.Collapsed;
             infoBar.Hide();

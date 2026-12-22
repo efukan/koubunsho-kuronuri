@@ -55,8 +55,12 @@ namespace Kuronuri.App
     {
         private bool _selected;
         private bool _covered;
+        private bool _source;
 
-        public SearchHitVM(Kuronuri.Core.Text.TextHit hit, bool covered, int viewPage) { Hit = hit; _covered = covered; _selected = !covered; Page = viewPage; }
+        public SearchHitVM(Kuronuri.Core.Text.TextHit hit, bool covered, int viewPage, bool source = false)
+        {
+            Hit = hit; _covered = covered; _source = source; _selected = !covered && !source; Page = viewPage;
+        }
 
         public Kuronuri.Core.Text.TextHit Hit { get; }
         /// <summary>Page number as shown (view order, 1-based); updated when the page order changes.</summary>
@@ -77,7 +81,17 @@ namespace Kuronuri.App
             set { if (_covered == value) return; _covered = value; Raise(nameof(Covered)); Raise(nameof(State)); }
         }
 
-        public string State => _covered ? "済" : Hit.Incomplete ? "要確認" : "";
+        /// <summary>The place the searched word was read from (§11.5): painted already, even if not "済".</summary>
+        public bool Source
+        {
+            get => _source;
+            set { if (_source == value) return; _source = value; Raise(nameof(Source)); Raise(nameof(State)); }
+        }
+
+        /// <summary>Nothing to do here: not selected by default, nor by "すべて選ぶ".</summary>
+        public bool Done => _covered || _source;
+
+        public string State => _source ? "元" : _covered ? "済" : Hit.Incomplete ? "要確認" : "";
 
         public event PropertyChangedEventHandler? PropertyChanged;
         private void Raise(string n) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(n));
