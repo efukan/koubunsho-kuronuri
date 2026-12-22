@@ -80,7 +80,7 @@ namespace Kuronuri.Core.Inspection
             items.Where(i => StateOf(i) != InspectionState.Unchecked).Select(i => _marks[i.Id]).ToList();
 
         /// <summary>
-        /// SHA-256 over the page, the shapes (kind, coordinates and width as raw doubles) and the reason. The style, the
+        /// SHA-256 over the page, the shapes (kind, coordinates and width, rounded) and the reason. The style, the
         /// page order and the user rotation do not change what an item covers and are left out.
         /// </summary>
         public static string Fingerprint(RedactionItem item)
@@ -110,6 +110,8 @@ namespace Kuronuri.Core.Inspection
             }
         }
 
-        private static void Num(BinaryWriter w, double v) => w.Write(v + 0.0);   // -0 and 0 are the same place
+        /// <summary>Rounded to 1e-9 pt: writing a double as JSON and reading it back can change its last bit on .NET
+        /// Framework (x64), and the mark would be lost on reopening. -0 and 0 are the same place.</summary>
+        private static void Num(BinaryWriter w, double v) => w.Write(Math.Round(v, 9) + 0.0);
     }
 }

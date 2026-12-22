@@ -44,6 +44,31 @@ namespace Kuronuri.Core.Tests
         }
 
         [Fact]
+        public void RadicalsAreFoundAsTheKanjiTheyLookLike()
+        {
+            foreach (var p in VariantFold.RadicalList)
+            {
+                Assert.Equal(2, p.Length);
+                Assert.InRange((int)p[0], 0x2E80, 0x2EFF);
+                Assert.InRange((int)p[1], 0x4E00, 0x9FFF);
+                Assert.Equal(p.Substring(0, 1), p.Substring(0, 1).Normalize(NormalizationForm.FormKC));   // NFKC does not do it
+                Assert.Equal(p.Substring(1), VariantFold.Fold(p.Substring(0, 1), false));
+                Assert.Equal(VariantFold.Fold(p.Substring(1), true), VariantFold.Fold(p.Substring(0, 1), true));
+            }
+            var t = Page("\u2ED1野、\u2EC4村、\u2ED8木、\u2FBC橋、長野");   // the fourth is a Kangxi radical: NFKC replaces it
+            foreach (bool fold in new[] { true, false })
+            {
+                var o = new TextSearchOptions { FoldVariants = fold };
+                Assert.Equal(2, Count(t, "長野", o));
+                Assert.Equal(2, Count(t, "\u2ED1野", o));
+                Assert.Equal(1, Count(t, "西村", o));
+                Assert.Equal(1, Count(t, "青木", o));
+                Assert.Equal(1, Count(t, "高橋", o));
+            }
+            Assert.Equal(2, Count(t, "長.", new TextSearchOptions { Regex = true }));
+        }
+
+        [Fact]
         public void DifferentCharactersAreNotMerged()
         {
             Assert.NotEqual(VariantFold.Fold("斎", true), VariantFold.Fold("斉", true));

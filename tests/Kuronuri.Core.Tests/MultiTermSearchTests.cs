@@ -28,6 +28,22 @@ namespace Kuronuri.Core.Tests
         }
 
         [Fact]
+        public void TellsWhenARegularExpressionRanOutOfTime()
+        {
+            var t = Page("x1" + new string('a', 40) + "b");
+            var o = new TextSearchOptions { Regex = true, RegexTimeout = System.TimeSpan.FromMilliseconds(50) };
+            var pages = new System.Collections.Generic.List<int>();
+            var hits = TextSearch.FindAll(t, new[] { "(a+)+$", "x1", "(a|aa)+$" }, o, null, pages);
+            Assert.Single(hits);                    // the other pattern is still searched for
+            Assert.Equal(new[] { 0 }, pages);       // once per page
+            Assert.Contains("、3 ページは", SearchNotes.TimedOut(new[] { 3 }));
+
+            pages.Clear();
+            TextSearch.FindAll(t, new[] { "x1" }, o, null, pages);
+            Assert.Empty(pages);
+        }
+
+        [Fact]
         public void FindsEveryTermInReadingOrder()
         {
             var t = Page("宛先は鈴木一郎、差出人は山田太郎、写しは鈴木一郎へ");

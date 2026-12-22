@@ -20,6 +20,11 @@ namespace Kuronuri.Core.Text
             viewPages.Count + " 件は、文字はありますが位置が分からないため、一覧に出せません（" + ExportPreflight.FormatPages(viewPages) +
             " ページ）。目視で確かめて、矩形で黒塗りしてください。";
 
+        /// <param name="viewPages">Displayed page numbers on which a pattern ran into the time limit.</param>
+        public static string TimedOut(IReadOnlyList<int> viewPages) =>
+            "正規表現の照合に時間がかかりすぎたため、" + ExportPreflight.FormatPages(viewPages) +
+            " ページは最後まで探せていません。パターンを簡単にして探し直すか、目視で確かめてください。";
+
         /// <summary>The words read from items that were found nowhere but at those items; null when there are none.
         /// Every word is found at its own item, so <see cref="MissingTerms"/> never tells this.</summary>
         /// <param name="isSource">Whether a hit is the place its words were read from.</param>

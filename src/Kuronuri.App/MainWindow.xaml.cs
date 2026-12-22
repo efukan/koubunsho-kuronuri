@@ -1007,6 +1007,7 @@ namespace Kuronuri.App
             if (dest == null) return;
             if (!SavePathGuard.IsAllowed(dest, s.ProtectedFilesForFinal, s.OriginalSignature)) { Error("原本のPDFや、開いている確認用PDFには上書きできません。別の名前を指定してください。"); return; }
             if (!ConfirmReplacingReview(dest)) return;
+            OutputViewerWindow.CloseFor(this, dest);   // 「開いて確認」 of the last one, still open on the same name
 
             var items = s.Items.Items.ToList();
             var plan = OutputPlan.Build(s.Pages, items, s.Layout, includeExcluded: false);   // order / rotation / exclusion (ARCHITECTURE §4.4)

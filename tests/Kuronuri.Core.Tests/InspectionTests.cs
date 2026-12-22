@@ -301,6 +301,44 @@ namespace Kuronuri.Core.Tests
             Assert.False(w.Previous());
         }
 
+        /// <summary>Excluding a page takes the current item and those before it on that page away at once: the next page must
+        /// not be entered in the middle.</summary>
+        [Fact]
+        public void WalkSkipsNothingWhenThePageOfTheCurrentItemIsExcluded()
+        {
+            var a = Rect(0, 10, 10); var b = Rect(1, 10, 10); var c = Rect(1, 10, 100); var d = Rect(1, 10, 200);
+            var e = Rect(2, 10, 10); var f = Rect(2, 10, 100);
+            var all = new[] { a, b, c, d, e, f };
+            var w = new InspectionWalk(all, start: d.Id);
+            w.Update(new[] { a, e, f });
+            Assert.Null(w.Current);
+            w.Next();
+            Assert.Equal(e, w.Current);
+
+            w = new InspectionWalk(all, start: d.Id);
+            w.Update(new[] { a, b, c, e, f });   // the current one first, then the others: the place still holds
+            w.Update(new[] { a, e, f });
+            Assert.True(w.Previous());
+            Assert.Equal(a, w.Current);
+
+            w = new InspectionWalk(all, start: d.Id);
+            w.Update(new[] { e, f });
+            w.Update(all);                       // undone
+            Assert.Equal((d, 4), (w.Current!, w.Position));
+        }
+
+        /// <summary>.NET Framework (x64) writes some doubles as JSON so that they come back with another last bit: that must
+        /// not cost the mark.</summary>
+        [Fact]
+        public void MarkSurvivesTheLastBitOfACoordinate()
+        {
+            double v = 123.45678901234567, next = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(v) + 1);
+            Assert.NotEqual(v, next);
+            RedactionItem At(double x) => new RedactionItem(Guid.Empty, 0, new Shape[] { new RectShape(x, 20, 30, 40), new StrokeShape(new[] { new Point2(x, x), new Point2(5, 6) }, x) }, R1);
+            Assert.Equal(InspectionMarks.Fingerprint(At(v)), InspectionMarks.Fingerprint(At(next)));
+            Assert.NotEqual(InspectionMarks.Fingerprint(At(v)), InspectionMarks.Fingerprint(At(v + 0.001)));
+        }
+
         [Fact]
         public void PartialWalkKeepsItsChosenItems()
         {

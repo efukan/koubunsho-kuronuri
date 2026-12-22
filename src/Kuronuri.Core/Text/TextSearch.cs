@@ -176,8 +176,11 @@ namespace Kuronuri.Core.Text
         /// </summary>
         /// <param name="unlocated">Receives the hits none of whose characters has a box (no rectangle can be made for them);
         /// they are not in the returned list, and the user has to be told about them.</param>
+        /// <param name="timedOutPages">Receives the page (once) when a regular expression ran into the time limit on it: the
+        /// rest of the page was not searched for that pattern, and the user has to be told.</param>
         /// <exception cref="ArgumentException">Invalid regular expression.</exception>
-        public static List<TextHit> FindAll(PageText t, IReadOnlyList<string> patterns, TextSearchOptions o, ICollection<TextHit>? unlocated = null)
+        public static List<TextHit> FindAll(PageText t, IReadOnlyList<string> patterns, TextSearchOptions o, ICollection<TextHit>? unlocated = null,
+            ICollection<int>? timedOutPages = null)
         {
             var hits = new List<TextHit>();
             if (patterns == null || t.Count == 0) return hits;
@@ -200,7 +203,11 @@ namespace Kuronuri.Core.Text
                         for (var m = rx.Match(text); m.Success; m = m.NextMatch())
                             if (m.Length > 0) found.Add((map[m.Index], mapEnd[m.Index + m.Length - 1], k));
                     }
-                    catch (RegexMatchTimeoutException) { /* keep what was found before the time limit */ }
+                    catch (RegexMatchTimeoutException)
+                    {
+                        // Keep what was found before the time limit.
+                        if (timedOutPages != null && !timedOutPages.Contains(t.PageIndex)) timedOutPages.Add(t.PageIndex);
+                    }
                 }
                 else
                 {

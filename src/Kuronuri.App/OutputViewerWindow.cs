@@ -3,11 +3,13 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Kuronuri.Core.Export;
 using Kuronuri.Core.Pdfium;
 using Kuronuri.Core.Rendering;
 
@@ -80,6 +82,14 @@ namespace Kuronuri.App
             Closed += (s, e) => Release();
         }
 
+        /// <summary>Closes the windows that show this file: they hold it open, so it could not be written again, and what
+        /// they show is about to be replaced. The file is let go on the worker before any job queued after this.</summary>
+        public static void CloseFor(Window owner, string path)
+        {
+            foreach (var w in owner.OwnedWindows.OfType<OutputViewerWindow>().ToList())
+                if (string.Equals(w._path, path, StringComparison.OrdinalIgnoreCase) || SavePathGuard.SameFile(w._path, path)) w.Close();
+        }
+
         private async Task LoadAsync()
         {
             List<PageVM> pages;
@@ -94,6 +104,7 @@ namespace Kuronuri.App
                     int n = _doc.PageCount;
                     for (int i = 0; i < n; i++)
                     {
+                        _cts.Token.ThrowIfCancellationRequested();
                         using var page = _doc.LoadPage(i);
                         list.Add(new PageVM(i, n, page.Width, page.Height, scale, () => _svc, _cts.Token));
                     }
@@ -113,10 +124,13 @@ namespace Kuronuri.App
         private void Release()
         {
             _cts.Cancel();
-            var svc = _svc; var doc = _doc;
-            _svc = null; _doc = null;
-            svc?.Dispose();
-            if (doc != null) _ = _worker.Run(() => doc.Dispose()).ContinueWith(t => { var _ = t.Exception; }, TaskScheduler.Default);
+            // On the worker, after the job that opens the file: closing the window before that job has finished must not
+            // leave the file open.
+            _ = _worker.Run(() =>
+            {
+                _svc?.Dispose(); _doc?.Dispose();
+                _svc = null; _doc = null;
+            }).ContinueWith(t => { var _ = t.Exception; }, TaskScheduler.Default);
         }
 
         private static DataTemplate PageTemplate()

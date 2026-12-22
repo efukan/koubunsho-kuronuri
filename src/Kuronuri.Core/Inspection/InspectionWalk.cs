@@ -51,9 +51,12 @@ namespace Kuronuri.Core.Inspection
         /// <summary>The items or the page layout changed.</summary>
         public void Update(IEnumerable<RedactionItem> targets)
         {
+            var before = new HashSet<Guid>(_order.Take(_index).Select(x => x.Id));
             _order = Filter(targets);
             int i = _order.FindIndex(x => x.Id == CurrentId);
-            if (i >= 0) _index = i;
+            // The current item is gone: its place is behind those that were before it. Some of them may have gone with it
+            // (its whole page excluded), so the old number would skip items nobody has looked at.
+            _index = i >= 0 ? i : _order.FindLastIndex(x => before.Contains(x.Id)) + 1;
         }
 
         /// <returns>false when the item is not part of this walk (nothing changes).</returns>

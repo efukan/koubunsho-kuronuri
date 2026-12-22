@@ -470,23 +470,24 @@ namespace Kuronuri.App
             }
             int pages = s.Pages.Count;
             var viewOrder = s.Layout.Order.ToArray();
-            (List<TextHit> Hits, List<TextHit> Unlocated, int TextChars) result;
+            (List<TextHit> Hits, List<TextHit> Unlocated, List<int> TimedOut, int TextChars) result;
             try
             {
                 result = RunWithProgress("検索しています…", pages, (token, progress) => _worker.Run(() =>
                 {
                     var hits = new List<TextHit>();
                     var unlocated = new List<TextHit>();
+                    var timedOut = new List<int>();
                     int chars = 0;
                     for (int v = 0; v < viewOrder.Length; v++)
                     {
                         token.ThrowIfCancellationRequested();
                         var t = s.ReadText(viewOrder[v]);
                         chars += t.Count;
-                        hits.AddRange(TextSearch.FindAll(t, terms, opt, unlocated));
+                        hits.AddRange(TextSearch.FindAll(t, terms, opt, unlocated, timedOut));
                         progress.Report(v + 1);
                     }
-                    return (hits, unlocated, chars);
+                    return (hits, unlocated, timedOut, chars);
                 }, token));
             }
             catch (OperationCanceledException) { searchStatus.Text = "検索を中止しました。"; return; }
@@ -527,6 +528,8 @@ namespace Kuronuri.App
                 if (_searchRows.Any(r => !r.Done)) searchStatus.Text += "\n黒塗りにすると、元の箇所の理由を引き継ぎます" +
                     (terms.All(_rowOrigins.Has) ? "。" : "（検索欄で直した語には「現在の理由」が付きます）。");
             }
+            if (result.TimedOut.Count > 0)
+                searchStatus.Text += "\n" + SearchNotes.TimedOut(result.TimedOut.Select(p => s.ViewOf(p) + 1).ToList());
             if (extraNote != null) searchStatus.Text += "\n" + extraNote;
             int incomplete = _searchRows.Count(r => r.Hit.Incomplete);
             if (incomplete > 0) searchStatus.Text += "\n" + SearchNotes.Incomplete(incomplete);
