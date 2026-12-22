@@ -159,6 +159,38 @@ namespace Kuronuri.Core.Tests
             Assert.True(TextSearch.IsCovered(hit, new[] { TextSearch.ToItem(hit, null) }));
         }
 
+        private static RedactionItem Cover(double x, double w, double y = 99, double h = 14) =>
+            new RedactionItem(Guid.NewGuid(), 0, new Shape[] { new RectShape(x, y, w, h) }, null);
+
+        [Theory]
+        [InlineData(130, 140)]   // the whole 4th of 10 characters
+        [InlineData(134, 136)]   // a 2pt strip in the middle of it
+        [InlineData(199, 200)]   // the right edge of the last character
+        public void AHitWithAnUncoveredGapIsNotReportedCovered(double gapLeft, double gapRight)
+        {
+            var hit = Assert.Single(TextSearch.Find(Line("abcdefghij"), "abcdefghij", new TextSearchOptions()));
+            var items = new[] { Cover(90, gapLeft - 90), Cover(gapRight, 210 - gapRight) };
+            Assert.False(TextSearch.IsCovered(hit, items));
+        }
+
+        [Fact]
+        public void RectanglesThatTogetherCoverTheTextAreReportedCovered()
+        {
+            var hit = Assert.Single(TextSearch.Find(Line("abcdefghij"), "abcdefghij", new TextSearchOptions()));
+            Assert.True(TextSearch.IsCovered(hit, new[] { Cover(90, 45), Cover(135, 75) }));
+            Assert.True(TextSearch.IsCovered(hit, new[] { Cover(100, 100, 100, 12) }));   // drawn exactly along the text
+            Assert.False(TextSearch.IsCovered(hit, new[] { Cover(100, 100, 103, 9) }));    // the tops of the characters show
+        }
+
+        [Fact]
+        public void AWideFreehandStrokeOverTheTextIsReportedCovered()
+        {
+            var hit = Assert.Single(TextSearch.Find(Line("abc"), "abc", new TextSearchOptions()));
+            var stroke = new RedactionItem(Guid.NewGuid(), 0,
+                new Shape[] { new StrokeShape(new[] { new Point2(95, 106), new Point2(135, 106) }, 16) }, null);
+            Assert.True(TextSearch.IsCovered(hit, new[] { stroke }));
+        }
+
         [Fact]
         public void PostalPresetTakesSevenDigitsOnlyAfterThePostalMark()
         {

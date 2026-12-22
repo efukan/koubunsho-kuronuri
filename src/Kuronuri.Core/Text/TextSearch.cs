@@ -26,10 +26,11 @@ namespace Kuronuri.Core.Text
     public sealed class TextHit
     {
         public TextHit(int page, int first, int last, string preview, IReadOnlyList<RectShape> rects, IReadOnlyList<int>? terms = null,
-            bool incomplete = false)
+            bool incomplete = false, IReadOnlyList<BoxD>? charBoxes = null)
         {
             Page = page; First = first; Last = last; Preview = preview; Rects = rects; Terms = terms ?? new[] { 0 };
             Incomplete = incomplete;
+            CharBoxes = charBoxes ?? rects.Select(r => new BoxD(r.X, r.Y, r.X + r.W, r.Y + r.H)).ToArray();
         }
 
         public int Page { get; }
@@ -41,6 +42,8 @@ namespace Kuronuri.Core.Text
         public IReadOnlyList<int> Terms { get; }
         /// <summary>Some character of the hit has no box, so the rectangles may not cover all of it.</summary>
         public bool Incomplete { get; }
+        /// <summary>The boxes of the visible characters of the hit, within the page: what has to be painted.</summary>
+        public IReadOnlyList<BoxD> CharBoxes { get; }
     }
 
     /// <summary>Text search over <see cref="PageText"/> (ARCHITECTURE §11.5). Pure; no PDFium calls.</summary>
@@ -226,7 +229,11 @@ namespace Kuronuri.Core.Text
                 var rects = TextRects.ForRange(t, first, last);
                 string preview = (first > PreviewContext ? "…" : "") + t.Slice(first - PreviewContext, last + PreviewContext) + (last + PreviewContext < t.Count - 1 ? "…" : "");
                 var range = Enumerable.Range(first, last - first + 1);
-                var hit = new TextHit(t.PageIndex, first, last, preview, rects, terms.ToArray(), range.Any(i => IsUnplaced(t, i)));
+                var charBoxes = range.Where(i => !IsSpace(t.Chars[i]) && PageText.HasBox(t.Boxes[i]))
+                    .Select(i => t.Boxes[i])
+                    .Select(b => new BoxD(Math.Max(0, b.L), Math.Max(0, b.T), Math.Min(t.Width, b.R), Math.Min(t.Height, b.B)))
+                    .Where(PageText.HasBox).ToArray();
+                var hit = new TextHit(t.PageIndex, first, last, preview, rects, terms.ToArray(), range.Any(i => IsUnplaced(t, i)), charBoxes);
                 if (rects.Count > 0) hits.Add(hit);
                 // Boxes that exist but lie outside the page give no rectangle either; such text is not in any output.
                 else if (!range.Any(i => PageText.HasBox(t.Boxes[i]))) unlocated?.Add(hit);
@@ -234,22 +241,35 @@ namespace Kuronuri.Core.Text
             return hits;
         }
 
+        /// <summary>Largest distance between the points at which <see cref="IsCovered"/> looks.</summary>
+        private const double CoverStepPt = 1.5;
+
         /// <summary>
-        /// True when every rectangle of the hit is already covered by the given items (sampled on a 5 x 3 grid inside each
-        /// rectangle). Used to mark hits as "済" in the search list.
+        /// True when the box of every character of the hit is already covered by the given items. Used to mark hits as
+        /// "済" in the search list, which also unselects them: each character is looked at on its own, close enough
+        /// together that no character or part of one can be left out unnoticed.
         /// </summary>
         public static bool IsCovered(TextHit hit, IEnumerable<RedactionItem> items)
         {
-            if (hit.Rects.Count == 0 || hit.Incomplete) return false;
-            var shapes = items.Where(i => i.PageIndex == hit.Page).SelectMany(i => i.Shapes).ToList();
-            if (shapes.Count == 0) return false;
-            foreach (var r in hit.Rects)
-                for (int iy = 0; iy < 3; iy++)
-                    for (int ix = 0; ix < 5; ix++)
+            if (hit.Rects.Count == 0 || hit.Incomplete || hit.CharBoxes.Count == 0) return false;
+            var shapes = items.Where(i => i.PageIndex == hit.Page).SelectMany(i => i.Shapes)
+                .Select(s => (Shape: s, Bounds: ShapeOps.Box(s))).ToList();
+            foreach (var box in hit.CharBoxes)
+            {
+                var near = shapes.Where(s => s.Bounds.Intersects(box)).Select(s => s.Shape).ToList();
+                if (near.Count == 0) return false;
+                // A little inside the box, so that a rectangle drawn exactly along the text counts.
+                var inner = box.Inflate(-Math.Min(0.5, 0.1 * Math.Min(box.W, box.H)));
+                if (near.Any(s => s is RectShape r && r.X <= inner.L && r.Y <= inner.T && r.X + r.W >= inner.R && r.Y + r.H >= inner.B))
+                    continue;
+                int nx = (int)Math.Ceiling(inner.W / CoverStepPt), ny = (int)Math.Ceiling(inner.H / CoverStepPt);
+                for (int iy = 0; iy <= ny; iy++)
+                    for (int ix = 0; ix <= nx; ix++)
                     {
-                        var p = new Point2(r.X + r.W * (ix + 0.5) / 5, r.Y + r.H * (iy + 0.5) / 3);
-                        if (!shapes.Any(s => ShapeOps.Hit(s, p, 0))) return false;
+                        var p = new Point2(inner.L + inner.W * ix / Math.Max(1, nx), inner.T + inner.H * iy / Math.Max(1, ny));
+                        if (!near.Any(s => ShapeOps.Hit(s, p, 0))) return false;
                     }
+            }
             return true;
         }
 
