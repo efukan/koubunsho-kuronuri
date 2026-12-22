@@ -494,7 +494,7 @@
                   </GridViewColumn>
                   <GridViewColumn Header="頁" Width="36" DisplayMemberBinding="{Binding Page}" />
                   <GridViewColumn x:Name="previewColumn" Header="内容" Width="190" DisplayMemberBinding="{Binding Preview}" />
-                  <GridViewColumn Header="" Width="48" DisplayMemberBinding="{Binding State}" />
+                  <GridViewColumn Header="" Width="58" DisplayMemberBinding="{Binding State}" />
                 </GridView>
               </ListView.View>
             </ListView>
