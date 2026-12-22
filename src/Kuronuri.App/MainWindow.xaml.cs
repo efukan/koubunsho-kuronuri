@@ -905,6 +905,7 @@ namespace Kuronuri.App
             }
             if (!SavePathGuard.IsAllowed(dest, s.ProtectedFiles, s.OriginalSignature)) { Error("原本のPDFには上書きできません（原本は書き換えない決まりです）。別の名前を指定してください。"); return false; }
             if (disclosurePath != null && !SavePathGuard.IsAllowed(dest, new[] { disclosurePath })) { Error("作成した開示用PDFと同じ名前には保存できません（確認用PDFは原本の内容を含むため）。別の名前を指定してください。"); return false; }
+            if (SaveTargets.IsDisclosureTarget(dest)) { Error("開示用PDFには、確認用PDFを保存できません（確認用PDFは原本の内容を含むため、取り違えて交付すると原本が外に出ます）。\n\n名前に「開示用」が入るファイルと、作成した開示用PDFは避けて、別の名前を指定してください。"); return false; }
             if (s.Original.Length > DocumentSession.LargeOriginalBytes &&
                 !Confirm("原本が 300MB を超えています。確認用PDFは原本を丸ごと含むため、サイズが約2倍になり、保存中に多くのメモリを使います。続けますか？"))
                 return false;
@@ -941,6 +942,16 @@ namespace Kuronuri.App
 
         // ================================================================== final output
 
+        /// <summary>A disclosure PDF written over a review PDF loses the saved work: ask first.</summary>
+        private bool ConfirmReplacingReview(string dest)
+        {
+            if (!File.Exists(dest)) return true;
+            bool review;
+            try { review = SaveTargets.HasReviewName(dest) || RunWithProgress("保存先を確認しています…", null, token => _worker.Run(() => ReviewFile.IsReviewFile(dest), token)); }
+            catch (Exception ex) when (Recoverable(ex)) { UnexpectedError("保存先を確認できませんでした", ex); return false; }
+            return !review || Confirm("選んだファイルは確認用PDFです。開示用PDFで上書きすると、そこに保存した黒塗り箇所と理由は失われます。\n\n上書きしますか？", MessageBoxImage.Warning);
+        }
+
         private void Export_Executed(object sender, ExecutedRoutedEventArgs e)
         {
             var s = _session;
@@ -969,6 +980,7 @@ namespace Kuronuri.App
             string? dest = FileDialogs.Save(this, "開示用PDFを作成", s.Folder, ReviewFile.DefaultFinalName(s.DisplayFileName));
             if (dest == null) return;
             if (!SavePathGuard.IsAllowed(dest, s.ProtectedFilesForFinal, s.OriginalSignature)) { Error("原本のPDFや、開いている確認用PDFには上書きできません。別の名前を指定してください。"); return; }
+            if (!ConfirmReplacingReview(dest)) return;
 
             var items = s.Items.Items.ToList();
             var plan = OutputPlan.Build(s.Pages, items, s.Layout, includeExcluded: false);   // order / rotation / exclusion (ARCHITECTURE §4.4)

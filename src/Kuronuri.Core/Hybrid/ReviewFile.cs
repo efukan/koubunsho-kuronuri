@@ -182,6 +182,22 @@ namespace Kuronuri.Core.Hybrid
             }
         }
 
+        /// <summary>Worker thread. True when the file at <paramref name="path"/> carries review data; false when it cannot be read.</summary>
+        public static bool IsReviewFile(string path)
+        {
+            try
+            {
+                using (var doc = PdfDoc.FromFile(path))
+                {
+                    byte[]? json = HybridReader.ReadProject(doc);
+                    if (json == null) return false;
+                    Array.Clear(json, 0, json.Length);
+                    return true;
+                }
+            }
+            catch (Exception e) when (e is PdfLoadException || e is IOException || e is UnauthorizedAccessException) { return false; }
+        }
+
         public static string DefaultReviewName(string originalFileName) =>
             Path.GetFileNameWithoutExtension(originalFileName) + "_庁内確認用.pdf";
 

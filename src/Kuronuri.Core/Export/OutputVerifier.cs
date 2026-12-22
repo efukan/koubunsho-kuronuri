@@ -29,6 +29,33 @@ namespace Kuronuri.Core.Export
         private const string StreamEnd = "\nendstream\nendobj\n";   // 18 bytes
         private const int MaxHeadBytes = 64 * 1024;                  // an object head (3 lines) is never longer than this
 
+        /// <summary>True when the file at <paramref name="path"/> is a disclosure PDF written by this application, as it was
+        /// written (it passes <see cref="VerifyStructure(Stream, int)"/>). False for a file that cannot be read.</summary>
+        public static bool IsFinalOutput(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return false;
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    int header = MiniPdfWriter.Header.Length;
+                    if (fs.Length < header || MiniPdfWriter.Latin1.GetString(ReadAt(fs, 0, header)) != MiniPdfWriter.Header) return false;
+                    int tailLen = (int)Math.Min(64, fs.Length);
+                    var tail = RxTail.Match(MiniPdfWriter.Latin1.GetString(ReadAt(fs, fs.Length - tailLen, tailLen)));
+                    if (!tail.Success || !long.TryParse(tail.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out long xref) ||
+                        xref <= 0 || xref >= fs.Length || fs.Length - xref > int.MaxValue) return false;
+                    var table = RxXref.Match(MiniPdfWriter.Latin1.GetString(ReadAt(fs, xref, (int)(fs.Length - xref))));
+                    if (!table.Success || !int.TryParse(table.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int size) ||
+                        size < 6 || (size - 3) % 3 != 0) return false;   // catalog, page tree and three objects per page
+                    return VerifyStructure(fs, (size - 3) / 3).Count == 0;
+                }
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException)
+            {
+                return false;
+            }
+        }
+
         public static List<string> VerifyStructure(byte[] pdf, int pageCount)
         {
             using (var ms = new MemoryStream(pdf, false)) return VerifyStructure(ms, pageCount);
