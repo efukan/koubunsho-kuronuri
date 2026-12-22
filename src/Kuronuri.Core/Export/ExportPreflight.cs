@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using Kuronuri.Core.Inspection;
 using Kuronuri.Core.Model;
 using Kuronuri.Core.Text;
 
@@ -14,9 +15,9 @@ namespace Kuronuri.Core.Export
     public sealed class ExportPreflight
     {
         private ExportPreflight(int total, int included, IReadOnlyList<int> excluded, int items, int unset, IReadOnlyList<int> unsetPages,
-            PartialPaintReport? partial)
+            PartialPaintReport? partial, InspectionCounts inspection)
         {
-            Partial = partial;
+            Partial = partial; Inspection = inspection;
             TotalPages = total; IncludedPages = included; ExcludedPages = excluded;
             ItemCount = items; UnsetCount = unset; UnsetPages = unsetPages;
         }
@@ -37,10 +38,14 @@ namespace Kuronuri.Core.Export
         public PartialPaintReport? Partial { get; }
         public int PartialCount => Partial?.Spots.Count ?? 0;
 
-        public bool CanExport => IncludedPages > 0;
-        public bool HasWarnings => ItemCount == 0 || UnsetCount > 0 || ExcludedPages.Count > 0 || PartialCount > 0;
+        /// <summary>Marks of "1件ずつ見直す" on the items of the output pages (ARCHITECTURE §4.5); all zero when there are none.</summary>
+        public InspectionCounts Inspection { get; }
 
-        public static ExportPreflight Build(IReadOnlyList<RedactionItem> items, PageLayout layout, PartialPaintReport? partial = null)
+        public bool CanExport => IncludedPages > 0;
+        public bool HasWarnings => ItemCount == 0 || UnsetCount > 0 || ExcludedPages.Count > 0 || PartialCount > 0 || Inspection.Remaining > 0;
+
+        /// <param name="marks">null leaves the marks out of the check.</param>
+        public static ExportPreflight Build(IReadOnlyList<RedactionItem> items, PageLayout layout, PartialPaintReport? partial = null, InspectionMarks? marks = null)
         {
             if (items == null) throw new ArgumentNullException(nameof(items));
             if (layout == null) throw new ArgumentNullException(nameof(layout));
@@ -49,7 +54,8 @@ namespace Kuronuri.Core.Export
                 if (layout.IsExcluded(layout.BaseOf(v))) excluded.Add(v + 1);
             var unset = items.Where(i => i.Reason == null).ToList();
             var unsetPages = unset.Select(i => layout.ViewOf(i.PageIndex) + 1).Distinct().OrderBy(p => p).ToList();
-            return new ExportPreflight(layout.Count, layout.IncludedCount, excluded, items.Count, unset.Count, unsetPages, partial);
+            return new ExportPreflight(layout.Count, layout.IncludedCount, excluded, items.Count, unset.Count, unsetPages, partial,
+                marks == null ? default : marks.Count(items.Where(i => !layout.IsExcluded(i.PageIndex))));
         }
 
         /// <summary>

@@ -28,6 +28,7 @@
     <CommandBinding Command="local:Cmd.Settings" Executed="Settings_Executed" />
     <CommandBinding Command="local:Cmd.NextUnset" Executed="NextUnset_Executed" CanExecute="HasDoc_CanExecute" />
     <CommandBinding Command="local:Cmd.PrevUnset" Executed="PrevUnset_Executed" CanExecute="HasDoc_CanExecute" />
+    <CommandBinding Command="local:Cmd.Inspect" Executed="Inspect_Executed" CanExecute="HasDoc_CanExecute" />
     <CommandBinding Command="local:Cmd.NextPartial" Executed="NextPartial_Executed" CanExecute="HasDoc_CanExecute" />
     <CommandBinding Command="local:Cmd.PrevPartial" Executed="PrevPartial_Executed" CanExecute="HasDoc_CanExecute" />
     <CommandBinding Command="local:Cmd.Find" Executed="Find_Executed" CanExecute="HasDoc_CanExecute" />
@@ -62,6 +63,7 @@
     <KeyBinding Command="local:Cmd.TogglePanes" Gesture="F6" />
     <KeyBinding Command="local:Cmd.NextUnset" Gesture="F8" />
     <KeyBinding Command="local:Cmd.PrevUnset" Gesture="Shift+F8" />
+    <KeyBinding Command="local:Cmd.Inspect" Gesture="F7" />
     <KeyBinding Command="local:Cmd.NextPartial" Gesture="F9" />
     <KeyBinding Command="local:Cmd.PrevPartial" Gesture="Shift+F9" />
     <KeyBinding Command="local:Cmd.Find" Gesture="Ctrl+F" />
@@ -266,6 +268,26 @@
       <StatusBarItem><TextBlock x:Name="stHint" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" /></StatusBarItem>
     </StatusBar>
 
+    <!-- "1件ずつ見直す" (ARCHITECTURE §11.11). The buttons never take the focus: the keys keep working. -->
+    <Border x:Name="inspectBar" DockPanel.Dock="Top" Visibility="Collapsed" Background="{DynamicResource Accent.Subtle}" BorderBrush="{DynamicResource Stroke.Divider}" BorderThickness="0,0,0,1" Padding="12,5">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Click="InspectEnd_Click" Focusable="False" Content="終える (Esc)" Padding="10,3" Margin="8,0,0,0" ToolTip="見直しを終えて、元の表示に戻します。付けた印は残ります" />
+        <StackPanel x:Name="inspectSteps" DockPanel.Dock="Right" Orientation="Horizontal">
+          <Button Click="InspectPrev_Click" Focusable="False" Content="← 前" Padding="10,3" Margin="0,0,4,0" ToolTip="前の箇所へ (←)。印は変わりません" />
+          <Button Click="InspectNext_Click" Focusable="False" Content="次 →" Padding="10,3" Margin="0,0,12,0" ToolTip="次の箇所へ (→)。印は変わりません" />
+          <Button Click="InspectFix_Click" Focusable="False" Content="直す (F)" Padding="12,3" Margin="0,0,4,0" ToolTip="「直す」の印を付けて次の箇所へ (F)" />
+          <Button Click="InspectOk_Click" Focusable="False" Content="よい (Enter)" Padding="12,3" Style="{StaticResource AccentButton}" ToolTip="「よい」の印を付けて次の箇所へ (Enter)" />
+        </StackPanel>
+        <StackPanel x:Name="inspectAgain" DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed">
+          <Button x:Name="inspectOnlyFix" Click="InspectOnlyFix_Click" Focusable="False" Content="「直す」だけ見直す" Padding="12,3" Margin="0,0,4,0" />
+          <Button x:Name="inspectOnlyUnchecked" Click="InspectOnlyUnchecked_Click" Focusable="False" Content="未確認だけ見直す" Padding="12,3" />
+        </StackPanel>
+        <TextBlock x:Name="inspectTitle" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,14,0" />
+        <TextBlock x:Name="inspectCounts" VerticalAlignment="Center" Margin="0,0,14,0" />
+        <TextBlock x:Name="inspectState" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+      </DockPanel>
+    </Border>
+
     <Grid x:Name="mainGrid">
       <Grid.ColumnDefinitions>
         <ColumnDefinition x:Name="colThumbs" Width="160" MinWidth="100" />
@@ -403,12 +425,16 @@
           <DockPanel x:Name="listPanel">
             <Border DockPanel.Dock="Top" Padding="8,6">
               <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4" LastChildFill="False">
+                <Button Command="local:Cmd.Inspect" Padding="6,1" Content="1件ずつ見直す"
+                        ToolTip="1件ずつ見直す (F7): 箇所を順に拡大し、原本と並べて塗り残しを確かめます。「よい」「直す」の印を付けられます" />
                 <Button DockPanel.Dock="Right" Command="local:Cmd.NextUnset" Padding="6,1" ToolTip="次の未設定へ (F8)">
                   <StackPanel Orientation="Horizontal">
                     <TextBlock Text="次の未設定" />
                     <TextBlock Text="&#xE76C;" FontFamily="{StaticResource IconFont}" Margin="4,2,0,0" FontSize="10" />
                   </StackPanel>
                 </Button>
+                </DockPanel>
                 <TextBlock Text="クリックで移動・数字キーで理由・右クリックでメニュー" ToolTip="クリック: その箇所へ移動。数字キー 1〜9: 選んだ箇所に理由を付ける（0 で未設定）。右クリック: 理由・結合・分割・削除" Foreground="{DynamicResource Text.Secondary}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
               </DockPanel>
             </Border>

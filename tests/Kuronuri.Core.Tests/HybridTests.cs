@@ -238,8 +238,8 @@ namespace Kuronuri.Core.Tests
         }
 
         [Theory]
-        [InlineData("{\"app\":\"kuronuri\",\"schema\":3}")]
-        [InlineData("{\"app\":\"kuronuri\",\"schema\":3,\"items\":\"a shape this version does not know\"}")]
+        [InlineData("{\"app\":\"kuronuri\",\"schema\":4}")]
+        [InlineData("{\"app\":\"kuronuri\",\"schema\":4,\"items\":\"a shape this version does not know\"}")]
         public void ReviewFileFromANewerVersionIsNotOpenedAsAnOriginal(string json) =>
             Assert.Throws<ReviewFileNewerException>(() => LoadWithJson(json));
 

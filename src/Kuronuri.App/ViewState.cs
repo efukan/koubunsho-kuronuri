@@ -187,12 +187,14 @@ namespace Kuronuri.App
         }
 
         /// <summary>Centres a point of a page (pt) in the viewport and makes that page the current one.</summary>
-        public void CenterOn(int view, double xPt, double yPt)
+        /// <param name="zoom">Also change the zoom (no fit mode then); null keeps it.</param>
+        public void CenterOn(int view, double xPt, double yPt, double? zoom = null)
         {
             if (PageCount == 0) return;
             view = Math.Max(0, Math.Min(PageCount - 1, view));
             bool changed = view != _pageIndex;
             _pageIndex = view;
+            if (zoom is double z) { Fit = FitMode.None; _zoom = Math.Max(MinZoom, Math.Min(MaxZoom, z)); }
             if (changed && !_continuous) ApplyFit();
             _scrollX = (DocW - _sizes[view].W * DipPerPt) / 2 + xPt * DipPerPt - ViewportW / 2;
             _scrollY = Top(view) + yPt * DipPerPt - ViewportH / 2;

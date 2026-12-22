@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using Kuronuri.Core.Editing;
 using Kuronuri.Core.Hybrid;
+using Kuronuri.Core.Inspection;
 using Kuronuri.Core.Model;
 using Kuronuri.Core.Pdfium;
 using Kuronuri.Core.Rendering;
@@ -62,6 +63,8 @@ namespace Kuronuri.App
         public ItemList Items { get; } = new ItemList();
         public UndoStack Undo { get; }
         public FreehandGrouper Grouper { get; } = new FreehandGrouper();
+        /// <summary>Marks of "1件ずつ見直す" (ARCHITECTURE §4.5): kept beside the items and saved only to the review PDF.</summary>
+        public InspectionMarks Marks { get; } = new InspectionMarks();
         public OpenWarnings Warnings { get; private set; } = new OpenWarnings();
         public PageRenderService? Renderer { get; set; }
 
@@ -73,9 +76,9 @@ namespace Kuronuri.App
         }
         public event EventHandler? StyleChanged;
 
-        public bool IsModified => Undo.IsModified || _style != _savedStyle;
+        public bool IsModified => Undo.IsModified || _style != _savedStyle || Marks.IsModified;
 
-        public void MarkSaved() { _savedStyle = _style; Undo.MarkSaved(); }
+        public void MarkSaved() { _savedStyle = _style; Marks.MarkSaved(); Undo.MarkSaved(); }
 
         /// <summary>Display name used in the title bar and default output names.</summary>
         public string DisplayFileName => Original.FileName;
@@ -100,7 +103,8 @@ namespace Kuronuri.App
         /// <summary>Destinations a final output must never overwrite: the original and the open review PDF.</summary>
         public IEnumerable<string> ProtectedFilesForFinal => new[] { OriginalPath, ReviewPath }.Where(p => p != null).Select(p => p!);
 
-        public RedactionProject ToProject() => new RedactionProject(Original, Pages, Items.Items.ToList(), Style, Layout.IsIdentity ? null : Layout);
+        public RedactionProject ToProject() =>
+            new RedactionProject(Original, Pages, Items.Items.ToList(), Style, Layout.IsIdentity ? null : Layout, Marks.Current(Items.Items));
 
         // ------------------------------------------------------------------ page layout (ARCHITECTURE §4.4)
 
@@ -179,6 +183,7 @@ namespace Kuronuri.App
                         var s = new DocumentSession(worker, doc, SourceKind.Review, path, review.Original, review.Project.Original, pages, review.Project.Style);
                         s.Items.Reset(review.Project.Items);
                         s.Items.ResetLayout(review.Project.EffectiveLayout);
+                        s.Marks.Reset(review.Project.Marks);
                         s.Undo.Clear();
                         s.Warnings = ReadWarnings(doc, annots, hidden);
                         return s;

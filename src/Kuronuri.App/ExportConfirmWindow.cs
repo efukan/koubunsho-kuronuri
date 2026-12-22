@@ -7,11 +7,11 @@ using Kuronuri.Core.Model;
 
 namespace Kuronuri.App
 {
-    public enum ExportConfirmChoice { Cancel, Create, ReviewUnset, ReviewPartial }
+    public enum ExportConfirmChoice { Cancel, Create, ReviewUnset, ReviewPartial, ReviewMarks }
 
     /// <summary>
     /// The one check before a disclosure PDF is created (ARCHITECTURE §11.8): pages, exclusions, items, unset reasons,
-    /// half-painted characters and output quality on one screen, instead of a row of message boxes. Built in code; no XAML.
+    /// half-painted characters, inspection marks and output quality on one screen, instead of a row of message boxes. Built in code; no XAML.
     /// </summary>
     public sealed class ExportConfirmWindow : Window
     {
@@ -24,7 +24,7 @@ namespace Kuronuri.App
         public ExportConfirmWindow(ExportPreflight p, RedactionStyle style, int dpi, int jpegQuality, string? reviewSaveLabel)
         {
             Title = "開示用PDFを作成";
-            Width = p.UnsetCount > 0 && p.PartialCount > 0 ? 600 : 520;   // room for four buttons
+            Width = 520;
             SizeToContent = SizeToContent.Height;
             ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -49,6 +49,7 @@ namespace Kuronuri.App
             // Also says what could not be checked; no row when no output page has an item.
             if (p.Partial == null) AddRow(grid, "塗り半端", "調べられませんでした");
             else if (p.Partial.HasTargets) AddRow(grid, "塗り半端", p.Partial.Describe(), p.PartialCount > 0);
+            if (p.Inspection.Total > 0) AddRow(grid, "見直し", p.Inspection.Describe(), p.Inspection.Remaining > 0);
             AddRow(grid, "見た目", style == RedactionStyle.WhiteWithBorder ? "白塗り+黒枠" : "黒塗り");
             AddRow(grid, "画質", dpi + " dpi・JPEG 品質 " + jpegQuality + "（「設定」で変更できます）");
             var card = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(14, 8, 14, 8), Child = grid };
@@ -60,6 +61,7 @@ namespace Kuronuri.App
             var warnings = new List<string>();
             if (p.UnsetCount > 0) warnings.Add("理由が設定されていない箇所が " + p.UnsetCount + " 件あります。「未設定の箇所を確認」で順に確認できます（F8 でも同じ）。");
             if (p.PartialCount > 0) warnings.Add("文字の一部だけ塗られている所が " + p.PartialCount + " か所あります（" + ExportPreflight.FormatPages(p.Partial!.SpotPages) + " ページ）。「塗り半端を確認」で順に確認できます（F9 でも同じ）。");
+            if (p.Inspection.Remaining > 0) warnings.Add("見直しで「よい」になっていない箇所が " + p.Inspection.Remaining + " 件あります。「見直しの残りを確認」で、拡大して1件ずつ確かめられます。");
             if (p.ItemCount == 0) warnings.Add("黒塗り箇所が1つもありません。全ページがそのまま画像になります。");
             if (p.ExcludedPages.Count > 0) warnings.Add(ExportPreflight.FormatPages(p.ExcludedPages) + " ページを除いて作成します（確認用PDFには残ります）。");
             if (warnings.Count > 0)
@@ -94,21 +96,29 @@ namespace Kuronuri.App
                 root.Children.Add(_alsoSave);
             }
 
-            // Buttons
-            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+            // Buttons: the ways to look at what was warned about, then (on their own row) create / cancel.
+            var checks = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
             Button? review = null;
             if (p.UnsetCount > 0)
             {
-                review = new Button { Content = "未設定の箇所を確認", Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 8, 0) };
+                review = new Button { Content = "未設定の箇所を確認", Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(8, 4, 0, 0) };
                 review.Click += (s, e) => Finish(ExportConfirmChoice.ReviewUnset);
-                buttons.Children.Add(review);
+                checks.Children.Add(review);
             }
             Button? partial = null;
             if (p.PartialCount > 0)
             {
-                partial = new Button { Content = "塗り半端を確認", Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 8, 0) };
+                partial = new Button { Content = "塗り半端を確認", Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(8, 4, 0, 0) };
                 partial.Click += (s, e) => Finish(ExportConfirmChoice.ReviewPartial);
-                buttons.Children.Add(partial);
+                checks.Children.Add(partial);
+            }
+            Button? marks = null;
+            if (p.Inspection.Remaining > 0)
+            {
+                marks = new Button { Content = "見直しの残りを確認", Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(8, 4, 0, 0) };
+                marks.Click += (s, e) => Finish(ExportConfirmChoice.ReviewMarks);
+                checks.Children.Add(marks);
             }
             // With a warning, Enter does not create at once: the warning has to be read first.
             var create = new Button { Content = "保存先を選んで作成…", Padding = new Thickness(14, 4, 14, 4), Margin = new Thickness(0, 0, 8, 0), IsDefault = !p.HasWarnings };
@@ -117,10 +127,11 @@ namespace Kuronuri.App
             var cancel = new Button { Content = "キャンセル", MinWidth = 88, Padding = new Thickness(12, 4, 12, 4), IsCancel = true };
             buttons.Children.Add(create);
             buttons.Children.Add(cancel);
+            if (checks.Children.Count > 0) root.Children.Add(checks);
             root.Children.Add(buttons);
 
             Content = root;
-            Loaded += (s, e) => (p.HasWarnings ? (review ?? partial ?? cancel) : create).Focus();
+            Loaded += (s, e) => (p.HasWarnings ? (review ?? partial ?? marks ?? cancel) : create).Focus();
         }
 
         private void Finish(ExportConfirmChoice choice)

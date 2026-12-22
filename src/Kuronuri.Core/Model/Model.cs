@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
+using Kuronuri.Core.Inspection;
 
 
 namespace Kuronuri.Core.Model
@@ -18,7 +19,7 @@ namespace Kuronuri.Core.Model
     public sealed record PageInfo(double Width, double Height, int Rotation);
     public sealed record OriginalInfo(string Sha256, long Length, string FileName);
     public sealed record RedactionProject(OriginalInfo Original, IReadOnlyList<PageInfo> Pages, IReadOnlyList<RedactionItem> Items, RedactionStyle Style,
-        PageLayout? Layout = null)
+        PageLayout? Layout = null, IReadOnlyList<InspectionMark>? Marks = null)
     {
         /// <summary>The page layout, or the identity layout when none was set (ARCHITECTURE §4.4).</summary>
         public PageLayout EffectiveLayout => Layout ?? PageLayout.Identity(Pages.Count);
@@ -58,6 +59,7 @@ namespace Kuronuri.Core.Model
         [DataMember(Name = "style", Order = 5)] public string Style = "black";
         [DataMember(Name = "items", Order = 6)] public List<ItemDto> Items = new List<ItemDto>();
         [DataMember(Name = "layout", Order = 7, EmitDefaultValue = false)] public LayoutDto? Layout;
+        [DataMember(Name = "review", Order = 8, EmitDefaultValue = false)] public List<MarkDto>? Review;
     }
     /// <summary>Only what tells whose file it is and how new: read before the rest, whose shape a newer version may change.</summary>
     [DataContract] public sealed class ProjectHeaderDto
@@ -90,6 +92,13 @@ namespace Kuronuri.Core.Model
         [DataMember(Name = "label", Order = 1)] public string Label = "";
         [DataMember(Name = "text", Order = 2)] public string Text = "";
     }
+    /// <summary>A mark of "1件ずつ見直す" (ARCHITECTURE §4.5).</summary>
+    [DataContract] public sealed class MarkDto
+    {
+        [DataMember(Name = "id", Order = 0)] public string Id = "";
+        [DataMember(Name = "state", Order = 1)] public string State = "";   // "ok" | "fix"
+        [DataMember(Name = "fp", Order = 2)] public string Fp = "";
+    }
     [DataContract] public sealed class LayoutDto
     {
         [DataMember(Name = "order", Order = 0)] public int[] Order = new int[0];
@@ -109,8 +118,8 @@ namespace Kuronuri.Core.Model
 
     public static class ProjectJson
     {
-        /// <summary>Written schema. Schema 1 (no page layout) is still read (ARCHITECTURE §4.4).</summary>
-        public const int CurrentSchema = 2;
+        /// <summary>Written schema. Schema 1 (no page layout, §4.4) and 2 (no marks, §4.5) are still read.</summary>
+        public const int CurrentSchema = 3;
 
         public static byte[] Serialize(RedactionProject p, string appVersion)
         {
@@ -133,6 +142,12 @@ namespace Kuronuri.Core.Model
                     Rot = p.Layout.Rotations.ToArray(),
                     Excluded = p.Layout.Excluded.ToArray(),
                 },
+                Review = p.Marks == null || p.Marks.Count == 0 ? null : p.Marks.Select(m => new MarkDto
+                {
+                    Id = m.ItemId.ToString("D"),
+                    State = m.State == InspectionState.Ok ? "ok" : "fix",
+                    Fp = m.Fingerprint,
+                }).ToList(),
             };
             using (var ms = new MemoryStream())
             {
@@ -186,14 +201,35 @@ namespace Kuronuri.Core.Model
                 layout = new PageLayout(dto.Layout.Order, dto.Layout.Rot, dto.Layout.Excluded);
                 if (!layout.IsValidFor(dto.Pages.Count)) throw new InvalidDataException("invalid layout");
             }
+            var items = dto.Items.Select(i => new RedactionItem(
+                Guid.Parse(i.Id), i.Page, i.Shapes.Select(FromDto).ToList(),
+                i.Reason == null ? null : new Reason(i.Reason.Code ?? "", i.Reason.Label ?? "", i.Reason.Text ?? ""))).ToList();
             return new RedactionProject(
                 new OriginalInfo(dto.Original.Sha256 ?? "", dto.Original.Length, dto.Original.FileName ?? ""),
                 dto.Pages.Select(x => new PageInfo(x.W, x.H, x.Rot)).ToList(),
-                dto.Items.Select(i => new RedactionItem(
-                    Guid.Parse(i.Id), i.Page, i.Shapes.Select(FromDto).ToList(),
-                    i.Reason == null ? null : new Reason(i.Reason.Code ?? "", i.Reason.Label ?? "", i.Reason.Text ?? ""))).ToList(),
+                items,
                 dto.Style == "whiteBorder" ? RedactionStyle.WhiteWithBorder : RedactionStyle.Black,
-                layout);
+                layout,
+                dto.Schema >= 3 ? ReadMarks(dto.Review, items) : null);
+        }
+
+        /// <summary>
+        /// The marks that hold for the items read. Anything else (no such item, an unknown state, another fingerprint) is
+        /// dropped, not an error: the item is then unchecked, which is the safe side (ARCHITECTURE §4.5).
+        /// </summary>
+        private static List<InspectionMark>? ReadMarks(List<MarkDto>? review, List<RedactionItem> items)
+        {
+            if (review == null) return null;
+            var byId = items.ToDictionary(i => i.Id);
+            var marks = new List<InspectionMark>();
+            foreach (var m in review)
+            {
+                if (m == null || !Guid.TryParse(m.Id, out var id) || !byId.TryGetValue(id, out var item)) continue;
+                var state = m.State == "ok" ? InspectionState.Ok : m.State == "fix" ? InspectionState.Fix : InspectionState.Unchecked;
+                byId.Remove(id);   // a second mark for the same item is ignored
+                if (state != InspectionState.Unchecked && m.Fp == InspectionMarks.Fingerprint(item)) marks.Add(new InspectionMark(id, state, m.Fp));
+            }
+            return marks.Count == 0 ? null : marks;
         }
 
         private static bool IsFinite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);

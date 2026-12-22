@@ -43,6 +43,12 @@ namespace Kuronuri.App
         /// <summary>The half-painted characters being looked at on an original page (ARCHITECTURE §11.8).</summary>
         BoxD? PartialMarkFor(int basePage);
 
+        /// <summary>"1件ずつ見直す" is on (ARCHITECTURE §11.11): nothing is drawn over the edges being checked.</summary>
+        bool Inspecting { get; }
+
+        /// <summary>The item being looked at there; both panes show a thin frame around it.</summary>
+        Guid? InspectedId { get; }
+
         /// <summary>Opens the item context menu for the current selection.</summary>
         void ShowItemMenu(PageCanvas source);
     }
@@ -62,6 +68,7 @@ namespace Kuronuri.App
         private static readonly Brush BadgeBack = Frozen(new SolidColorBrush(Color.FromArgb(220, 0, 84, 166)));
         private static readonly Brush BadgeWarn = Frozen(new SolidColorBrush(Color.FromArgb(230, 214, 98, 0)));
         private static readonly Brush BadgeCodeText = Frozen(new SolidColorBrush(Color.FromRgb(0, 84, 166)));
+        private static readonly Brush InspectBrush = Frozen(new SolidColorBrush(Color.FromRgb(0, 120, 215)));
         private static readonly Brush HighlightBrush = Frozen(new SolidColorBrush(Color.FromRgb(255, 200, 0)));
         private static readonly Brush SearchFill = Frozen(new SolidColorBrush(Color.FromArgb(70, 255, 200, 0)));
         private static readonly Brush SearchBorder = Frozen(new SolidColorBrush(Color.FromRgb(230, 140, 0)));
@@ -74,6 +81,7 @@ namespace Kuronuri.App
         private static readonly Typeface BadgeFace = new Typeface(new FontFamily("Yu Gothic UI, Meiryo, MS Gothic"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
 
         private const double HandleDip = 8;
+        private const double InspectedGapDip = 6;
         private const long BasePlaceholderPixels = 4_000_000;
         private const int MaxDrawnPages = 64;
 
@@ -203,6 +211,11 @@ namespace Kuronuri.App
         private readonly DispatcherTimer _regionTimer;
         private HashSet<RenderKey> _lastRegions = new HashSet<RenderKey>();
         private readonly HashSet<RenderKey> _wantRegions = new HashSet<RenderKey>();
+        private readonly HashSet<RenderKey> _missing = new HashSet<RenderKey>();   // bitmaps the last draw had to do without
+        private readonly HashSet<RenderKey> _failed = new HashSet<RenderKey>();    // could not be rendered: not worth waiting for
+
+        /// <summary>The last draw used the bitmaps of the current zoom, not a coarse stand-in.</summary>
+        public bool IsSharp => _missing.All(_failed.Contains);
 
         private void Request(PageRenderService svc, RenderKey key)
         {
@@ -215,6 +228,7 @@ namespace Kuronuri.App
                 var _ = t.Exception;
                 if (_inflight.TryGetValue(key, out var c) && ReferenceEquals(c, cts)) _inflight.Remove(key);
                 cts.Dispose();
+                if (t.IsFaulted) _failed.Add(key); else if (t.Status == TaskStatus.RanToCompletion) _failed.Remove(key);
                 if (t.Status == TaskStatus.RanToCompletion) InvalidateVisual();
             }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
         }
@@ -226,6 +240,7 @@ namespace Kuronuri.App
             _lastRegions.Clear();
             _wantRegions.Clear();
             _wanted.Clear();
+            _missing.Clear(); _failed.Clear();
             _hoverItem = null; _hoverShape = -1;
             _brushHoverPage = -1; _brushHoverPt = null;
             foreach (var kv in _inflight.ToList()) { kv.Value.Cancel(); _inflight.Remove(kv.Key); }
@@ -263,6 +278,7 @@ namespace Kuronuri.App
                 if (bmp != null) { dc.DrawImage(bmp, pageRect); return; }
                 var any = svc.Pages.GetAnyFull(page, rot);
                 if (any != null) dc.DrawImage(any, pageRect);
+                _missing.Add(key);
                 Request(svc, key);
                 return;
             }
@@ -290,7 +306,8 @@ namespace Kuronuri.App
                 dc.DrawImage(reg, new Rect(pageRect.X + x0 / scale, pageRect.Y + y0 / scale, (x1 - x0) / scale, (y1 - y0) / scale));
                 return;
             }
-            if (svc.Pages.Get(baseKey) == null) { Request(svc, baseKey); return; }
+            if (svc.Pages.Get(baseKey) == null) { _missing.Add(baseKey); Request(svc, baseKey); return; }
+            _missing.Add(regionKey);
             _wantRegions.Add(regionKey);   // requested in FlushRequests once scrolling stops
         }
 
@@ -298,6 +315,7 @@ namespace Kuronuri.App
 
         protected override void OnRender(DrawingContext dc)
         {
+            _missing.Clear();
             dc.DrawRectangle(TryFindResource("Bg.Canvas") as Brush ?? FallbackBackground, null, new Rect(0, 0, ActualWidth, ActualHeight));
             var s = Host?.Session;
             if (s == null || Host!.View.PageCount == 0) return;
@@ -309,7 +327,7 @@ namespace Kuronuri.App
                 {
                     double f = PaneScale();
                     if (f < 1) dc.PushTransform(new ScaleTransform(f, f));
-                    for (_active = first; _active <= last; _active++) DrawPageFrame(dc);
+                    for (_active = first; _active <= last; _active++) { DrawPageFrame(dc); DrawInspectedInOriginal(dc, s); }
                     if (f < 1) dc.Pop();
                     return;
                 }
@@ -335,6 +353,21 @@ namespace Kuronuri.App
             DrawPage(dc, pageRect);
         }
 
+        private void DrawInspectedInOriginal(DrawingContext dc, DocumentSession s)
+        {
+            if (!(Host!.InspectedId is Guid id) || !(s.Items.Find(id) is RedactionItem item) || item.PageIndex != BasePage) return;
+            var (ox, oy, k) = Origin();
+            dc.PushTransform(new MatrixTransform(k, 0, 0, k, ox, oy));
+            dc.PushTransform(BaseToView());
+            DrawInspectedFrame(dc, ShapeOps.Box(item), k);
+            dc.Pop();
+            dc.Pop();
+        }
+
+        /// <summary>A thin frame clear of the edges of the item, where something may stick out.</summary>
+        private static void DrawInspectedFrame(DrawingContext dc, BoxD b, double k) =>
+            dc.DrawRectangle(null, new Pen(InspectBrush, 1.5 / k), new Rect(b.L, b.T, Math.Max(0, b.W), Math.Max(0, b.H)).Inflated(InspectedGapDip / k));
+
         /// <param name="dragPage">The drag in progress is on this page: draw its preview.</param>
         private void DrawEditablePage(DrawingContext dc, DocumentSession s, Dictionary<Guid, int> numbers, bool dragPage)
         {
@@ -342,6 +375,7 @@ namespace Kuronuri.App
             DrawPageFrame(dc);
             var (ox, oy, k) = Origin();
             int page = BasePage;
+            var inspected = Host.InspectedId;
             var onPage = s.Items.Items.Where(i => i.PageIndex == page).ToList();
             dc.PushTransform(new MatrixTransform(k, 0, 0, k, ox, oy));
             dc.PushTransform(BaseToView());   // everything below is drawn in base coordinates
@@ -371,7 +405,8 @@ namespace Kuronuri.App
                 RedactionItem shown = dragPage && _drag == DragKind.Move && s.IsSelected(item.Id) ? ShapeOps.Translate(item, _moveDx, _moveDy) : item;
                 if (_drag == DragKind.Resize && _resizeItem != null && item.Id == _resizeItem.Id) shown = item with { Shapes = new Shape[] { _resizeRect! } };
                 var bb = ShapeOps.Box(shown);
-                if (s.IsSelected(item.Id))
+                if (item.Id == inspected) DrawInspectedFrame(dc, bb, k);
+                else if (s.IsSelected(item.Id))
                 {
                     var pen = new Pen(new SolidColorBrush(Color.FromRgb(0, 120, 215)), 2 / k) { DashStyle = DashStyles.Dash };
                     dc.DrawRectangle(SelBrush, pen, new Rect(bb.L, bb.T, Math.Max(0, bb.W), Math.Max(0, bb.H)).Inflated(2 / k));
@@ -382,7 +417,7 @@ namespace Kuronuri.App
                     ShapeOps.Box(Kuronuri.Core.Geometry.CoordMap.ToView(Rot, BaseW, BaseH, shown)), item.Reason == null));
             }
             var single = SingleRectSelection(s);
-            if (single != null && single.PageIndex == page && _drag != DragKind.Move)
+            if (single != null && single.PageIndex == page && _drag != DragKind.Move && (single.Id != inspected || Host.Tool == Tool.Select))
             {
                 var r = _drag == DragKind.Resize ? _resizeRect! : (RectShape)single.Shapes[0];
                 foreach (var h in Handles(r)) dc.DrawRectangle(Brushes.White, new Pen(Brushes.DodgerBlue, 1 / k), HandleRect(h.P, k));
@@ -418,7 +453,7 @@ namespace Kuronuri.App
                     new RedactionItem(Guid.Empty, page, new Shape[] { new RectShape(looked.L, looked.T, looked.W, looked.H) }, null)));
                 clear = new Rect(m.L, m.T, Math.Max(0, m.W), Math.Max(0, m.H)).Inflated(3 / k);
             }
-            if (!v.Peek) foreach (var b in badges) DrawBadge(dc, b.Number, b.Code, b.Box.L, b.Box.T, k, b.Warn, clear);
+            if (!v.Peek && !Host.Inspecting) foreach (var b in badges) DrawBadge(dc, b.Number, b.Code, b.Box.L, b.Box.T, k, b.Warn, clear);
             dc.Pop();   // scale / offset
         }
 

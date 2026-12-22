@@ -64,7 +64,7 @@ namespace Kuronuri.App
 
             _view.Changed += (s, e) => { leftCanvas.InvalidateVisual(); rightCanvas.InvalidateVisual(); UpdateScrollBars(); UpdatePinnedPages(); UpdateStatus(); };
             _view.PageChanged += (s, e) => OnPageChanged();
-            rightCanvas.SizeChanged += (s, e) => _view.SetViewport(rightCanvas.ActualWidth, rightCanvas.ActualHeight);
+            rightCanvas.SizeChanged += (s, e) => { _view.SetViewport(rightCanvas.ActualWidth, rightCanvas.ActualHeight); FrameInspected(); };
 
             PreviewKeyDown += Window_PreviewKeyDown;
             PreviewKeyUp += Window_PreviewKeyUp;
@@ -356,6 +356,7 @@ namespace Kuronuri.App
                 }
                 return;
             }
+            if (InspectKey(key, mods, e.IsRepeat)) { e.Handled = true; return; }   // "1件ずつ見直す" (ARCHITECTURE §11.11)
             var focused = Keyboard.FocusedElement;
             bool inSelector = focused is ComboBox || focused is ComboBoxItem || focused is ListBoxItem || focused is CheckBox ||
                               focused is RadioButton || focused is Slider || focused is TabItem;
@@ -565,12 +566,13 @@ namespace Kuronuri.App
 
         private void SetSession(DocumentSession s)
         {
+            EndInspection(restoreView: false);
             CancelPrefetch();
             leftCanvas.CancelPendingRenders();
             rightCanvas.CancelPendingRenders();
             var old = _session;
             _session = null;
-            if (old != null) { old.Items.Changed -= Items_Changed; old.SelectionChanged -= Selection_Changed; old.Undo.StateChanged -= Undo_StateChanged; old.Dispose(); }
+            if (old != null) { old.Items.Changed -= Items_Changed; old.SelectionChanged -= Selection_Changed; old.Undo.StateChanged -= Undo_StateChanged; old.Marks.Changed -= Marks_Changed; old.Dispose(); }
             _pageCache.Clear(); _thumbCache.Clear();
             _pinned = (-1, -1);
 
@@ -579,6 +581,7 @@ namespace Kuronuri.App
             s.Items.Changed += Items_Changed;
             s.SelectionChanged += Selection_Changed;
             s.Undo.StateChanged += Undo_StateChanged;
+            s.Marks.Changed += Marks_Changed;
 
             _syncing = true;
             styleBlack.IsChecked = s.Style == RedactionStyle.Black;
@@ -613,6 +616,7 @@ namespace Kuronuri.App
             RebuildList();
             UpdateThumbBadges();
             RefreshSearchCoverage();
+            RefreshInspection();
             leftCanvas.InvalidateVisual();
             rightCanvas.InvalidateVisual();
             UpdateStatus();
@@ -744,6 +748,7 @@ namespace Kuronuri.App
         {
             var s = _session;
             if (s == null) return;
+            if (_walk?.GoTo(item.Id) == true) { ShowInspected(); return; }   // inspecting: go on from there
             CenterOnBase(item.PageIndex, ShapeOps.Box(item));
             _highlight = item.Id;
             _highlightTimer.Stop(); _highlightTimer.Start();
@@ -978,7 +983,7 @@ namespace Kuronuri.App
                 : "作業内容を確認用PDFにも保存する（作成の後に保存先を選びます）";
             var (cancelled, partial) = CheckPartialPaint(s);
             if (cancelled) return;
-            var check = new ExportConfirmWindow(ExportPreflight.Build(s.Items.Items.ToList(), s.Layout, partial), s.Style, _settings.ExportDpi, _settings.JpegQuality, saveLabel) { Owner = this };
+            var check = new ExportConfirmWindow(ExportPreflight.Build(s.Items.Items.ToList(), s.Layout, partial, s.Marks), s.Style, _settings.ExportDpi, _settings.JpegQuality, saveLabel) { Owner = this };
             check.ShowDialog();
             if (check.Choice == ExportConfirmChoice.ReviewUnset)
             {
@@ -990,6 +995,11 @@ namespace Kuronuri.App
             {
                 _partialFrom = null;   // from the first spot
                 JumpPartial(+1);
+                return;
+            }
+            if (check.Choice == ExportConfirmChoice.ReviewMarks)
+            {
+                StartInspection(m => m != Kuronuri.Core.Inspection.InspectionState.Ok);
                 return;
             }
             if (check.Choice != ExportConfirmChoice.Create) return;
@@ -1119,6 +1129,7 @@ namespace Kuronuri.App
         {
             if (_busy) { e.Cancel = true; return; }
             if (!ConfirmDiscard()) { e.Cancel = true; return; }
+            EndInspection(restoreView: false);   // the panes as they were before it are what is saved
             SaveWindowLayout();
             CancelPrefetch();
             leftCanvas.CancelPendingRenders();
