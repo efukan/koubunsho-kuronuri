@@ -75,7 +75,7 @@ namespace Kuronuri.App
             set { if (_covered == value) return; _covered = value; Raise(nameof(Covered)); Raise(nameof(State)); }
         }
 
-        public string State => _covered ? "済" : "";
+        public string State => _covered ? "済" : Hit.Incomplete ? "要確認" : "";
 
         public event PropertyChangedEventHandler? PropertyChanged;
         private void Raise(string n) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(n));

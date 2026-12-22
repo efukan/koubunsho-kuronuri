@@ -89,6 +89,7 @@ namespace Kuronuri.Core.Tests
             var hit = Assert.Single(TextSearch.Find(t, "ヤマダ", new TextSearchOptions()));
             var mark = t.Boxes[hit.Last];
             Assert.Equal("ﾞ", t.Chars[hit.Last]);
+            Assert.False(hit.Incomplete);   // ordinary text has a box for every character
             Assert.Contains(hit.Rects, r => r.X <= mark.L && r.X + r.W >= mark.R);
         }
 
@@ -114,6 +115,48 @@ namespace Kuronuri.Core.Tests
             w.WriteObject(catalog, "<< /Type /Catalog /Pages 2 0 R >>");
             w.Finish(catalog);
             return ms.ToArray();
+        }
+
+        /// <summary>Like <see cref="Line(string)"/>, but the characters at <paramref name="boxless"/> have no box.</summary>
+        private static PageText LineWithout(string text, params int[] boxless)
+        {
+            var full = Line(text);
+            var boxes = full.Boxes.Select((b, i) => boxless.Contains(i) ? default : b).ToArray();
+            return PageText.Create(0, 1000, 842, full.Chars.ToArray(), boxes);
+        }
+
+        [Fact]
+        public void AHitWithNoBoxAtAllIsReportedInsteadOfDropped()
+        {
+            var t = LineWithout("山田太郎", 0, 1, 2, 3);
+            var unlocated = new List<TextHit>();
+            var terms = new[] { "山田", "佐藤" };
+            var hits = TextSearch.FindAll(t, terms, new TextSearchOptions(), unlocated);
+            Assert.Empty(hits);
+            Assert.Equal(0, Assert.Single(unlocated).Page);
+            Assert.Equal(new[] { 1 }, SearchNotes.MissingTerms(terms.Length, hits, unlocated));   // 山田 was found
+            Assert.Contains("1 件", SearchNotes.Unlocated(new[] { 1 }));
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(3)]
+        public void AHitWithACharacterThatHasNoBoxIsNeverReportedCovered(int boxless)
+        {
+            var t = LineWithout("山田太郎", boxless);
+            var hit = Assert.Single(TextSearch.Find(t, "山田太郎", new TextSearchOptions()));
+            Assert.True(hit.Incomplete);
+            Assert.False(TextSearch.IsCovered(hit, new[] { TextSearch.ToItem(hit, null) }));
+        }
+
+        [Fact]
+        public void SpacesAndMarksWithoutBoxesDoNotMakeAHitIncomplete()
+        {
+            // A generated space and a combining mark of zero width have no box of their own.
+            var t = LineWithout("カ\u3099 ス", 1, 2);
+            var hit = Assert.Single(TextSearch.Find(t, "ガス", new TextSearchOptions()));
+            Assert.False(hit.Incomplete);
+            Assert.True(TextSearch.IsCovered(hit, new[] { TextSearch.ToItem(hit, null) }));
         }
 
         [Fact]

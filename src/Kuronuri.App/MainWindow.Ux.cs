@@ -464,22 +464,23 @@ namespace Kuronuri.App
             }
             int pages = s.Pages.Count;
             var viewOrder = s.Layout.Order.ToArray();
-            (List<TextHit> Hits, int TextChars) result;
+            (List<TextHit> Hits, List<TextHit> Unlocated, int TextChars) result;
             try
             {
                 result = RunWithProgress("検索しています…", pages, (token, progress) => _worker.Run(() =>
                 {
                     var hits = new List<TextHit>();
+                    var unlocated = new List<TextHit>();
                     int chars = 0;
                     for (int v = 0; v < viewOrder.Length; v++)
                     {
                         token.ThrowIfCancellationRequested();
                         var t = s.ReadText(viewOrder[v]);
                         chars += t.Count;
-                        hits.AddRange(TextSearch.FindAll(t, terms, opt));
+                        hits.AddRange(TextSearch.FindAll(t, terms, opt, unlocated));
                         progress.Report(v + 1);
                     }
-                    return (hits, chars);
+                    return (hits, unlocated, chars);
                 }, token));
             }
             catch (OperationCanceledException) { searchStatus.Text = "検索を中止しました。"; return; }
@@ -492,22 +493,25 @@ namespace Kuronuri.App
             if (result.TextChars == 0)
                 searchStatus.Text = "この文書には文字情報がありません（スキャン画像の可能性があります）。検索は使えないため、目視で黒塗りしてください。";
             else if (_searchRows.Count == 0)
-                searchStatus.Text = "見つかりませんでした。";
+                searchStatus.Text = result.Unlocated.Count > 0 ? "一覧に出せる当たりはありません。" : "見つかりませんでした。";
             else
                 searchStatus.Text = _searchRows.Count + " 件（" + _searchRows.Select(r => r.Page).Distinct().Count() + " ページ）" +
                                     (covered > 0 ? "、うち " + covered + " 件は黒塗り済み" : "");
             if (result.TextChars > 0 && terms.Count > 1)
             {
-                var hitTerms = new HashSet<int>(result.Hits.SelectMany(h => h.Terms));
-                var missing = Enumerable.Range(0, terms.Count).Where(k => !hitTerms.Contains(k)).Select(k => terms[k]).ToList();
-                if (_searchRows.Count == 0)
+                var missing = SearchNotes.MissingTerms(terms.Count, result.Hits, result.Unlocated).Select(k => terms[k]).ToList();
+                if (missing.Count == terms.Count)
                     searchStatus.Text = "どの語句も見つかりませんでした（" + terms.Count + " 語）。";
-                else
+                else if (_searchRows.Count > 0)
                     searchStatus.Text = terms.Count + " 語で " + searchStatus.Text;
-                if (missing.Count > 0 && _searchRows.Count > 0)
+                if (missing.Count > 0 && missing.Count < terms.Count)
                     searchStatus.Text += "\n見つからなかった語句（" + missing.Count + " 語）: " + string.Join("、", missing.Take(10)) +
                                          (missing.Count > 10 ? " ほか " + (missing.Count - 10) + " 語" : "");
             }
+            int incomplete = _searchRows.Count(r => r.Hit.Incomplete);
+            if (incomplete > 0) searchStatus.Text += "\n" + SearchNotes.Incomplete(incomplete);
+            if (result.Unlocated.Count > 0)
+                searchStatus.Text += "\n" + SearchNotes.Unlocated(result.Unlocated.Select(h => s.ViewOf(h.Page) + 1).ToList());
             var annotated = s.AnnotatedPages();
             if (annotated.Count > 0)
                 searchStatus.Text += "\n注釈・フォームの入力欄に書かれた文字は検索の対象外です（" + Kuronuri.Core.Export.ExportPreflight.FormatPages(annotated) + " ページにあります）。目視で確認してください。";
@@ -548,6 +552,7 @@ namespace Kuronuri.App
             if (chosen.Count == 0) { searchStatus.Text = "黒塗りにするヒットを選んでください。"; return; }
             var newItems = chosen.Select(r => TextSearch.ToItem(r.Hit, _currentReason)).ToList();
             Execute(new CompositeCommand(newItems.Select(i => (EditCommand)new AddItemCommand(i))));
+            foreach (var r in chosen) r.Selected = false;   // a "要確認" row never turns "済": do not add it twice
             s.Select(newItems.Select(i => i.Id));
             _searchHighlight = new RectShape[0];
             Notify(InfoSeverity.Success, newItems.Count + " 箇所を黒塗りにしました", "理由は「" + (_currentReason == null ? "未設定" : ItemRow.Describe(_currentReason)) + "」で追加しました。", "元に戻す", () => Cmd.Undo.Execute(null, this));

@@ -25,9 +25,11 @@ namespace Kuronuri.Core.Text
     /// <summary>One search hit: a run of characters on one page and the rectangles that cover it.</summary>
     public sealed class TextHit
     {
-        public TextHit(int page, int first, int last, string preview, IReadOnlyList<RectShape> rects, IReadOnlyList<int>? terms = null)
+        public TextHit(int page, int first, int last, string preview, IReadOnlyList<RectShape> rects, IReadOnlyList<int>? terms = null,
+            bool incomplete = false)
         {
             Page = page; First = first; Last = last; Preview = preview; Rects = rects; Terms = terms ?? new[] { 0 };
+            Incomplete = incomplete;
         }
 
         public int Page { get; }
@@ -37,6 +39,8 @@ namespace Kuronuri.Core.Text
         public IReadOnlyList<RectShape> Rects { get; }
         /// <summary>Indexes (into the pattern list given to <see cref="TextSearch.FindAll"/>) of the terms that matched here; ascending.</summary>
         public IReadOnlyList<int> Terms { get; }
+        /// <summary>Some character of the hit has no box, so the rectangles may not cover all of it.</summary>
+        public bool Incomplete { get; }
     }
 
     /// <summary>Text search over <see cref="PageText"/> (ARCHITECTURE §11.5). Pure; no PDFium calls.</summary>
@@ -89,6 +93,16 @@ namespace Kuronuri.Core.Text
             if (c[0] == '\uFF9E' || c[0] == '\uFF9F') return true;
             var cat = CharUnicodeInfo.GetUnicodeCategory(c, 0);
             return cat == UnicodeCategory.NonSpacingMark || cat == UnicodeCategory.SpacingCombiningMark || cat == UnicodeCategory.EnclosingMark;
+        }
+
+        /// <summary>A character that shows something but has no box: nothing tells where to paint it. Spaces, marks (which
+        /// sit on the character before them) and control / format characters do not count.</summary>
+        private static bool IsUnplaced(PageText t, int i)
+        {
+            string c = t.Chars[i];
+            if (c.Length == 0 || IsSpace(c) || PageText.HasBox(t.Boxes[i]) || JoinsPrevious(c)) return false;
+            var cat = CharUnicodeInfo.GetUnicodeCategory(c, 0);
+            return cat != UnicodeCategory.Control && cat != UnicodeCategory.Format && cat != UnicodeCategory.OtherNotAssigned;
         }
 
         /// <summary>The normalized page text and, for every UTF-16 unit of it, the index of the source character it starts at.
@@ -157,8 +171,10 @@ namespace Kuronuri.Core.Text
         /// character are merged into one hit, so that no character gets two items; <see cref="TextHit.Terms"/> tells which terms
         /// matched. Hits are in reading order (<see cref="TextHit.First"/>).
         /// </summary>
+        /// <param name="unlocated">Receives the hits none of whose characters has a box (no rectangle can be made for them);
+        /// they are not in the returned list, and the user has to be told about them.</param>
         /// <exception cref="ArgumentException">Invalid regular expression.</exception>
-        public static List<TextHit> FindAll(PageText t, IReadOnlyList<string> patterns, TextSearchOptions o)
+        public static List<TextHit> FindAll(PageText t, IReadOnlyList<string> patterns, TextSearchOptions o, ICollection<TextHit>? unlocated = null)
         {
             var hits = new List<TextHit>();
             if (patterns == null || t.Count == 0) return hits;
@@ -208,9 +224,12 @@ namespace Kuronuri.Core.Text
             foreach (var (first, last, terms) in merged)
             {
                 var rects = TextRects.ForRange(t, first, last);
-                if (rects.Count == 0) continue;   // characters without boxes (e.g. hidden text with no geometry)
                 string preview = (first > PreviewContext ? "…" : "") + t.Slice(first - PreviewContext, last + PreviewContext) + (last + PreviewContext < t.Count - 1 ? "…" : "");
-                hits.Add(new TextHit(t.PageIndex, first, last, preview, rects, terms.ToArray()));
+                var range = Enumerable.Range(first, last - first + 1);
+                var hit = new TextHit(t.PageIndex, first, last, preview, rects, terms.ToArray(), range.Any(i => IsUnplaced(t, i)));
+                if (rects.Count > 0) hits.Add(hit);
+                // Boxes that exist but lie outside the page give no rectangle either; such text is not in any output.
+                else if (!range.Any(i => PageText.HasBox(t.Boxes[i]))) unlocated?.Add(hit);
             }
             return hits;
         }
@@ -221,7 +240,7 @@ namespace Kuronuri.Core.Text
         /// </summary>
         public static bool IsCovered(TextHit hit, IEnumerable<RedactionItem> items)
         {
-            if (hit.Rects.Count == 0) return false;
+            if (hit.Rects.Count == 0 || hit.Incomplete) return false;
             var shapes = items.Where(i => i.PageIndex == hit.Page).SelectMany(i => i.Shapes).ToList();
             if (shapes.Count == 0) return false;
             foreach (var r in hit.Rects)
