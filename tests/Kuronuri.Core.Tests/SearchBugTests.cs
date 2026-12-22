@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using Kuronuri.Core.Export;
 using Kuronuri.Core.Model;
+using Kuronuri.Core.Pdfium;
 using Kuronuri.Core.Text;
 using Xunit;
 
@@ -43,6 +46,75 @@ namespace Kuronuri.Core.Tests
         [InlineData("1234-5678")]
         [InlineData("(100)12345")]
         public void PhonePresetStillSkipsOtherNumbers(string text) => Assert.Empty(Matches(text, "電話番号"));
+
+        [Theory]
+        [InlineData("ﾔﾏﾀﾞ", "ヤマダ")]          // half-width voiced mark is a character of its own
+        [InlineData("ﾔﾏﾀﾞ", "ﾔﾏﾀﾞ")]
+        [InlineData("ﾊﾟｰｸ", "パーク")]
+        [InlineData("ｳﾞｨﾗ", "ヴィラ")]
+        [InlineData("カ\u3099ス", "ガス")]        // decomposed text (PDFs made on a Mac)
+        [InlineData("ハ\u309Aン", "パン")]
+        public void VoicedMarksMatchTheComposedKana(string page, string query)
+        {
+            var t = Line(page);
+            var hit = Assert.Single(TextSearch.Find(t, query, new TextSearchOptions()));
+            Assert.Equal((0, page.Length - 1), (hit.First, hit.Last));
+            var rect = Assert.Single(hit.Rects);
+            Assert.True(rect.X <= 100 && rect.X + rect.W >= 100 + 10 * page.Length);   // the mark is covered too
+        }
+
+        [Fact]
+        public void AHitThatEndsWithAVoicedMarkIncludesTheMark()
+        {
+            var t = Line("ﾔﾏﾀﾞ様");
+            var hit = Assert.Single(TextSearch.Find(t, "ヤマダ", new TextSearchOptions()));
+            Assert.Equal(3, hit.Last);   // not 2: the ﾞ would stay outside the rectangle
+            Assert.Contains("ﾔﾏﾀﾞ", hit.Preview);
+            var rx = Assert.Single(TextSearch.Find(t, "マダ", new TextSearchOptions { Regex = true }));
+            Assert.Equal(3, rx.Last);
+        }
+
+        [Fact]
+        public void VoicedMarksKeepKanaDistinct()
+        {
+            Assert.Empty(TextSearch.Find(Line("ﾔﾏﾀﾞ"), "やまだ", new TextSearchOptions()));   // hiragana is not folded
+            Assert.Empty(TextSearch.Find(Line("ﾔﾏﾀﾞ"), "ヤマタ", new TextSearchOptions()));   // as with full width ダ
+        }
+
+        /// <summary>Through PDFium: what the text API returns for half-width kana in a real page.</summary>
+        [Fact]
+        public void HalfWidthKanaInAPdfIsFoundAndCovered()
+        {
+            var t = ReadPdf(JapanesePdf("ﾔﾏﾀﾞﾀﾛｳ"));
+            var hit = Assert.Single(TextSearch.Find(t, "ヤマダ", new TextSearchOptions()));
+            var mark = t.Boxes[hit.Last];
+            Assert.Equal("ﾞ", t.Chars[hit.Last]);
+            Assert.Contains(hit.Rects, r => r.X <= mark.L && r.X + r.W >= mark.R);
+        }
+
+        private static PageText ReadPdf(byte[] pdf) => Pdf.Run(() =>
+        {
+            using var doc = PdfDoc.FromBytes(pdf);
+            return PageText.Read(doc, 0);
+        });
+
+        /// <summary>One A4 page with one line in a non-embedded Japanese font (codes are UCS-2).</summary>
+        private static byte[] JapanesePdf(string line, string beforeText = "")
+        {
+            var ms = new MemoryStream();
+            var w = new MiniPdfWriter(ms);
+            int catalog = w.Reserve(), pages = w.Reserve(), cont = w.Reserve(), pg = w.Reserve(), font = w.Reserve(), cid = w.Reserve(), fd = w.Reserve();
+            string hex = string.Concat(line.Select(c => ((int)c).ToString("X4")));
+            w.WriteStream(cont, "", MiniPdfWriter.Latin1.GetBytes("BT " + beforeText + " /F1 20 Tf 72 700 Td <" + hex + "> Tj ET"));
+            w.WriteObject(fd, "<< /Type /FontDescriptor /FontName /MS-Mincho /Flags 4 /FontBBox [0 -137 1000 859] /ItalicAngle 0 /Ascent 859 /Descent -137 /CapHeight 700 /StemV 80 >>");
+            w.WriteObject(cid, "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /MS-Mincho /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >> /FontDescriptor " + fd + " 0 R /DW 1000 /W [327 389 500] >>");
+            w.WriteObject(font, "<< /Type /Font /Subtype /Type0 /BaseFont /MS-Mincho /Encoding /UniJIS-UCS2-H /DescendantFonts [" + cid + " 0 R] >>");
+            w.WriteObject(pg, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 " + font + " 0 R >> >> /Contents " + cont + " 0 R >>");
+            w.WriteObject(pages, "<< /Type /Pages /Count 1 /Kids [" + pg + " 0 R] >>");
+            w.WriteObject(catalog, "<< /Type /Catalog /Pages 2 0 R >>");
+            w.Finish(catalog);
+            return ms.ToArray();
+        }
 
         [Fact]
         public void PostalPresetTakesSevenDigitsOnlyAfterThePostalMark()

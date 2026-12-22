@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -81,22 +82,45 @@ namespace Kuronuri.Core.Text
 
         private static bool IsSpace(string c) => c.Length == 0 || c.All(char.IsWhiteSpace);
 
-        /// <summary>The normalized page text and, for every UTF-16 unit of it, the index of the source character.
+        /// <summary>Combining marks and the half-width (semi-)voiced sound marks: they belong to the character before them.</summary>
+        private static bool JoinsPrevious(string c)
+        {
+            if (c.Length == 0) return false;
+            if (c[0] == '\uFF9E' || c[0] == '\uFF9F') return true;
+            var cat = CharUnicodeInfo.GetUnicodeCategory(c, 0);
+            return cat == UnicodeCategory.NonSpacingMark || cat == UnicodeCategory.SpacingCombiningMark || cat == UnicodeCategory.EnclosingMark;
+        }
+
+        /// <summary>The normalized page text and, for every UTF-16 unit of it, the index of the source character it starts at.
         /// Variation selectors are always dropped; kanji variants are folded when <paramref name="foldVariants"/> is true.</summary>
         public static (string Text, int[] Map) BuildIndex(PageText t, bool ignoreWhitespace, bool foldVariants = true)
         {
+            var (text, first, _) = BuildRanges(t, ignoreWhitespace, foldVariants);
+            return (text, first);
+        }
+
+        /// <summary><see cref="BuildIndex"/> with the last source character as well: a character and the marks that follow
+        /// it are normalized together (ﾀ + ﾞ → ダ), so one unit of the text can stand for several source characters.</summary>
+        private static (string Text, int[] First, int[] Last) BuildRanges(PageText t, bool ignoreWhitespace, bool foldVariants)
+        {
             var sb = new StringBuilder();
-            var map = new List<int>();
+            var first = new List<int>();
+            var last = new List<int>();
             for (int i = 0; i < t.Count; i++)
             {
                 string c = t.Chars[i];
                 if (c.Length == 0 || (ignoreWhitespace && IsSpace(c))) continue;
+                int end = i;
+                while (end + 1 < t.Count && JoinsPrevious(t.Chars[end + 1])) c += t.Chars[++end];
                 string n = VariantFold.Fold(Normalize(c), foldVariants);
-                if (n.Length == 0 || (ignoreWhitespace && IsSpace(n))) continue;
-                sb.Append(n);
-                for (int k = 0; k < n.Length; k++) map.Add(i);
+                if (n.Length > 0 && !(ignoreWhitespace && IsSpace(n)))
+                {
+                    sb.Append(n);
+                    for (int k = 0; k < n.Length; k++) { first.Add(i); last.Add(end); }
+                }
+                i = end;
             }
-            return (sb.ToString(), map.ToArray());
+            return (sb.ToString(), first.ToArray(), last.ToArray());
         }
 
         public static string PreparePattern(string? pattern, TextSearchOptions o)
@@ -140,7 +164,7 @@ namespace Kuronuri.Core.Text
             if (patterns == null || t.Count == 0) return hits;
             var prepared = patterns.Select(p => PreparePattern(p, o)).ToArray();
             if (prepared.All(p => p.Length == 0)) return hits;
-            var (text, map) = BuildIndex(t, o.IgnoreWhitespace, o.FoldVariants);
+            var (text, map, mapEnd) = BuildRanges(t, o.IgnoreWhitespace, o.FoldVariants);
             if (text.Length == 0) return hits;
 
             // Matches as ranges of source characters (inclusive), tagged with the term.
@@ -155,14 +179,14 @@ namespace Kuronuri.Core.Text
                     try
                     {
                         for (var m = rx.Match(text); m.Success; m = m.NextMatch())
-                            if (m.Length > 0) found.Add((map[m.Index], map[m.Index + m.Length - 1], k));
+                            if (m.Length > 0) found.Add((map[m.Index], mapEnd[m.Index + m.Length - 1], k));
                     }
                     catch (RegexMatchTimeoutException) { /* keep what was found before the time limit */ }
                 }
                 else
                 {
                     for (int at = text.IndexOf(p, StringComparison.Ordinal); at >= 0; at = text.IndexOf(p, at + p.Length, StringComparison.Ordinal))
-                        found.Add((map[at], map[at + p.Length - 1], k));
+                        found.Add((map[at], mapEnd[at + p.Length - 1], k));
                 }
             }
             if (found.Count == 0) return hits;
