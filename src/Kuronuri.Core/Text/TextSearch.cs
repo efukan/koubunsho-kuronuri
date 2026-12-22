@@ -41,14 +41,17 @@ namespace Kuronuri.Core.Text
     /// <summary>Text search over <see cref="PageText"/> (ARCHITECTURE §11.5). Pure; no PDFium calls.</summary>
     public static class TextSearch
     {
-        private const string DashClass = @"[-‐‑‒–—―−ー]";
+        private const string DashChars = @"-‐‑‒–—―−ー";   // '-' stays first so that it is literal inside a class
+        private const string DashClass = "[" + DashChars + "]";
 
         /// <summary>Fixed patterns, written for the normalized text (NFKC, lower case; whitespace removed by default).</summary>
         public static readonly IReadOnlyList<(string Name, string Pattern)> Presets = new[]
         {
-            ("電話番号", @"(?<!\d)0\d{1,4}[" + DashClass.Substring(1, DashClass.Length - 2) + @"(]?\d{1,4}[" + DashClass.Substring(1, DashClass.Length - 2) + @")]?\d{3,4}(?!\d)"),
+            // The area code may be in brackets: (0742)12-3456, 03(1234)5678.
+            ("電話番号", @"(?<!\d)\(?0\d{1,4}[" + DashChars + @"()]?\d{1,4}[" + DashChars + @")]?\d{3,4}(?!\d)"),
             ("メールアドレス", @"[a-z0-9._%+\-]+@[a-z0-9\-]+(\.[a-z0-9\-]+)*\.[a-z]{2,}"),
-            ("郵便番号", @"(?<!\d)\d{3}" + DashClass + @"\d{4}(?!\d)"),
+            // Seven digits without a hyphen are a postal code only after 〒.
+            ("郵便番号", @"(?<!\d)\d{3}" + DashClass + @"\d{4}(?!\d)|(?<=〒\s*)\d{7}(?!\d)"),
             ("12 桁の番号", @"(?<!\d)\d{4}" + DashClass + @"?\d{4}" + DashClass + @"?\d{4}(?!\d)"),
         };
 
