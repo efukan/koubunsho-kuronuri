@@ -21,6 +21,8 @@ namespace Kuronuri.App
         public bool HasBookmarks;
         /// <summary>Annotations / form fields per original page (ARCHITECTURE §11.5).</summary>
         public Kuronuri.Core.Text.PageAnnotKinds[] Annotations = new Kuronuri.Core.Text.PageAnnotKinds[0];
+        /// <summary>Whether each original page has unpainted (OCR) text (§11.5).</summary>
+        public bool[] InvisibleText = new bool[0];
     }
 
     /// <summary>
@@ -117,6 +119,10 @@ namespace Kuronuri.App
         public List<int> AnnotatedPages() =>
             Kuronuri.Core.Text.AnnotationScan.Pages(Warnings.Annotations, ViewOf, b => Layout.IsExcluded(b));
 
+        /// <summary>Displayed page numbers of output pages with unpainted (OCR) text (§11.5).</summary>
+        public List<int> InvisibleTextPages() =>
+            Kuronuri.Core.Text.InvisibleText.Pages(Warnings.InvisibleText, ViewOf, b => Layout.IsExcluded(b));
+
         /// <summary>Size of the page at view position <paramref name="view"/> as it is displayed (user rotation applied).</summary>
         public (double W, double H) ViewSize(int view)
         {
@@ -169,12 +175,12 @@ namespace Kuronuri.App
                     {
                         file.Dispose();
                         doc = PdfDoc.FromBytes(review.Original, clearOnDispose: true);
-                        var pages = ReadPages(doc, out var annots);
+                        var pages = ReadPages(doc, out var annots, out var hidden);
                         var s = new DocumentSession(worker, doc, SourceKind.Review, path, review.Original, review.Project.Original, pages, review.Project.Style);
                         s.Items.Reset(review.Project.Items);
                         s.Items.ResetLayout(review.Project.EffectiveLayout);
                         s.Undo.Clear();
-                        s.Warnings = ReadWarnings(doc, annots);
+                        s.Warnings = ReadWarnings(doc, annots, hidden);
                         return s;
                     }
                     catch
@@ -184,7 +190,7 @@ namespace Kuronuri.App
                         throw;
                     }
                 }
-                var pagesO = ReadPages(file, out var annotsO);
+                var pagesO = ReadPages(file, out var annotsO, out var hiddenO);
                 string sha;
                 long len;
                 using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan))
@@ -196,7 +202,7 @@ namespace Kuronuri.App
                     new OriginalInfo(sha, len, Path.GetFileName(path)), pagesO, defaultStyle);
                 session.Items.ResetLayout(PageLayout.Identity(pagesO.Count));
                 session.Undo.Clear();
-                session.Warnings = ReadWarnings(file, annotsO);
+                session.Warnings = ReadWarnings(file, annotsO, hiddenO);
                 return session;
             }
             catch
@@ -217,12 +223,12 @@ namespace Kuronuri.App
             try
             {
                 doc = PdfDoc.FromBytes(bytes, clearOnDispose: true);
-                var pages = ReadPages(doc, out var annots);
+                var pages = ReadPages(doc, out var annots, out var hidden);
                 var info = new OriginalInfo(ReviewFile.Sha256Hex(bytes), bytes.LongLength, Kuronuri.Core.Practice.PracticePdf.FileName);
                 var s = new DocumentSession(worker, doc, SourceKind.Practice, null, bytes, info, pages, defaultStyle);
                 s.Items.ResetLayout(PageLayout.Identity(pages.Count));
                 s.Undo.Clear();
-                s.Warnings = ReadWarnings(doc, annots);
+                s.Warnings = ReadWarnings(doc, annots, hidden);
                 return s;
             }
             catch
@@ -233,23 +239,25 @@ namespace Kuronuri.App
             }
         }
 
-        /// <summary>Page sizes, and the annotations on each page read in the same pass (each page is loaded once).</summary>
-        private static List<PageInfo> ReadPages(PdfDoc doc, out Kuronuri.Core.Text.PageAnnotKinds[] annots)
+        /// <summary>Page sizes, and the annotations and unpainted text of each page read in the same pass (each page is loaded once).</summary>
+        private static List<PageInfo> ReadPages(PdfDoc doc, out Kuronuri.Core.Text.PageAnnotKinds[] annots, out bool[] invisible)
         {
             int n = doc.PageCount;
             if (n <= 0) throw new PdfLoadException(PdfErrorKind.NoPages);
             var pages = new List<PageInfo>(n);
             annots = new Kuronuri.Core.Text.PageAnnotKinds[n];
+            invisible = new bool[n];
             for (int i = 0; i < n; i++)
                 using (var p = doc.LoadPage(i))
                 {
                     pages.Add(new PageInfo(p.Width, p.Height, PdfiumNative.FPDFPage_GetRotation(p.Handle) * 90));
                     annots[i] = Kuronuri.Core.Text.AnnotationScan.Scan(p.Handle);
+                    invisible[i] = Kuronuri.Core.Text.InvisibleText.PageHas(p.Handle);
                 }
             return pages;
         }
 
-        private static OpenWarnings ReadWarnings(PdfDoc doc, Kuronuri.Core.Text.PageAnnotKinds[] annots)
+        private static OpenWarnings ReadWarnings(PdfDoc doc, Kuronuri.Core.Text.PageAnnotKinds[] annots, bool[] invisible)
         {
             int form = PdfiumNative.FPDF_GetFormType(doc.Handle);
             return new OpenWarnings
@@ -258,6 +266,7 @@ namespace Kuronuri.App
                 HasAttachments = PdfiumNative.FPDFDoc_GetAttachmentCount(doc.Handle) > 0,
                 HasBookmarks = PdfiumNative.FPDFBookmark_GetFirstChild(doc.Handle, IntPtr.Zero) != IntPtr.Zero,
                 Annotations = annots,
+                InvisibleText = invisible,
             };
         }
 

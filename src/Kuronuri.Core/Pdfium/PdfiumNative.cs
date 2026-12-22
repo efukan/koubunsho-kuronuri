@@ -79,6 +79,9 @@ namespace Kuronuri.Core.Pdfium
         [DllImport(Dll)] public static extern int FPDFText_GetText(IntPtr textPage, int startIndex, int count, [Out] byte[] result);
         [DllImport(Dll)] public static extern uint FPDFText_GetUnicode(IntPtr textPage, int index);
         [DllImport(Dll)] public static extern int FPDFText_IsGenerated(IntPtr textPage, int index);
+        public const int FPDF_TEXTRENDERMODE_INVISIBLE = 3;
+        [DllImport(Dll)] public static extern IntPtr FPDFText_GetTextObject(IntPtr textPage, int index);
+        [DllImport(Dll)] public static extern int FPDFTextObj_GetTextRenderMode(IntPtr textObject);
         [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFText_GetLooseCharBox(IntPtr textPage, int index, out FS_RECTF rect);
         [DllImport(Dll)] public static extern int FPDFPage_GetAnnotCount(IntPtr page);
         [DllImport(Dll)] public static extern IntPtr FPDFPage_GetAnnot(IntPtr page, int index);
@@ -94,6 +97,8 @@ namespace Kuronuri.Core.Pdfium
         [DllImport(Dll)] public static extern void FPDFPage_SetRotation(IntPtr page, int rotate);   // returns void in fpdf_edit.h
         [DllImport(Dll)] public static extern int FPDFPage_CountObjects(IntPtr page);
         [DllImport(Dll)] public static extern IntPtr FPDFPage_GetObject(IntPtr page, int index);
+        [DllImport(Dll)] public static extern int FPDFFormObj_CountObjects(IntPtr formObject);
+        [DllImport(Dll)] public static extern IntPtr FPDFFormObj_GetObject(IntPtr formObject, uint index);
         [DllImport(Dll)] public static extern int FPDFPageObj_GetType(IntPtr pageObject);
         [DllImport(Dll)] public static extern void FPDFPage_InsertObject(IntPtr page, IntPtr pageObject);
         [DllImport(Dll)] public static extern void FPDFPageObj_Destroy(IntPtr pageObject);

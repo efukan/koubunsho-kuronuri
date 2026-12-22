@@ -230,7 +230,8 @@ namespace Kuronuri.Core.Text
                 string preview = (first > PreviewContext ? "…" : "") + t.Slice(first - PreviewContext, last + PreviewContext) + (last + PreviewContext < t.Count - 1 ? "…" : "");
                 var range = Enumerable.Range(first, last - first + 1);
                 var charBoxes = range.Where(i => !IsSpace(t.Chars[i]) && PageText.HasBox(t.Boxes[i]))
-                    .Select(i => t.Boxes[i])
+                    // Unpainted text has to be covered with the same extra margin that painting it adds.
+                    .Select(i => t.Invisible[i] ? t.Boxes[i].Inflate(TextRects.InvisiblePaddingPt - TextRects.PaddingPt) : t.Boxes[i])
                     .Select(b => new BoxD(Math.Max(0, b.L), Math.Max(0, b.T), Math.Min(t.Width, b.R), Math.Min(t.Height, b.B)))
                     .Where(PageText.HasBox).ToArray();
                 var hit = new TextHit(t.PageIndex, first, last, preview, rects, terms.ToArray(), range.Any(i => IsUnplaced(t, i)), charBoxes);

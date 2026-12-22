@@ -14,9 +14,10 @@ namespace Kuronuri.Core.Text
     /// </summary>
     public sealed class PageText
     {
-        private PageText(int pageIndex, double width, double height, string[] chars, BoxD[] boxes)
+        private PageText(int pageIndex, double width, double height, string[] chars, BoxD[] boxes, bool[]? invisible = null)
         {
             PageIndex = pageIndex; Width = width; Height = height; Chars = chars; Boxes = boxes;
+            Invisible = invisible ?? new bool[chars.Length];
         }
 
         public int PageIndex { get; }
@@ -28,6 +29,9 @@ namespace Kuronuri.Core.Text
 
         /// <summary>Loose box of each character; an empty box (W or H &lt;= 0) for generated spaces / line breaks.</summary>
         public IReadOnlyList<BoxD> Boxes { get; }
+
+        /// <summary>Whether each character is not painted (OCR text over a scanned image): its box may be off.</summary>
+        public IReadOnlyList<bool> Invisible { get; }
 
         public int Count => Chars.Count;
 
@@ -46,10 +50,12 @@ namespace Kuronuri.Core.Text
                     int n = Math.Max(0, N.FPDFText_CountChars(tp));
                     var chars = new List<string>(n);
                     var boxes = new List<BoxD>(n);
+                    var invisible = new List<bool>(n);
                     for (int i = 0; i < n; i++)
                     {
                         uint code = N.FPDFText_GetUnicode(tp, i);
                         BoxD box = ReadCharBox(tp, i, g);
+                        invisible.Add(InvisibleText.IsInvisible(tp, i));   // one entry per character added below
                         // Combine UTF-16 surrogate pairs (e.g. supplementary Kanji like 𠮷) into one valid character entry
                         // so Unicode normalization never sees a lone surrogate.
                         if (code >= 0xD800 && code <= 0xDBFF && i + 1 < n)
@@ -72,7 +78,7 @@ namespace Kuronuri.Core.Text
                         chars.Add(ch);
                         boxes.Add(box);
                     }
-                    return new PageText(pageIndex, g.Wd, g.Hd, chars.ToArray(), boxes.ToArray());
+                    return new PageText(pageIndex, g.Wd, g.Hd, chars.ToArray(), boxes.ToArray(), invisible.ToArray());
                 }
                 finally { N.FPDFText_ClosePage(tp); }
             }
@@ -97,8 +103,8 @@ namespace Kuronuri.Core.Text
         }
 
         /// <summary>For tests: a page text built from explicit characters and boxes.</summary>
-        public static PageText Create(int pageIndex, double width, double height, string[] chars, BoxD[] boxes) =>
-            new PageText(pageIndex, width, height, chars, boxes);
+        public static PageText Create(int pageIndex, double width, double height, string[] chars, BoxD[] boxes, bool[]? invisible = null) =>
+            new PageText(pageIndex, width, height, chars, boxes, invisible);
 
         /// <summary>Index of the character under p (box grown by tolerance); the nearest centre wins. -1 when none.</summary>
         public int HitChar(Point2 p, double tolerance)
@@ -131,10 +137,14 @@ namespace Kuronuri.Core.Text
     public static class TextRects
     {
         public const double PaddingPt = 1;
+        /// <summary>Padding where the text is not painted: the characters seen in the image may be a little elsewhere.</summary>
+        public const double InvisiblePaddingPt = 3;
 
         public static List<RectShape> ForRange(PageText t, int first, int last, double padding = PaddingPt)
         {
             var groups = new List<BoxD>();
+            var hidden = new List<bool>();   // per group: any character of it is not painted
+            bool curHidden = false;
             BoxD? cur = null;
             BoxD prev = default;
             for (int i = Math.Max(0, first); i <= Math.Min(t.Count - 1, last); i++)
@@ -142,19 +152,23 @@ namespace Kuronuri.Core.Text
                 var b = t.Boxes[i];
                 if (!PageText.HasBox(b)) continue;
                 if (cur != null && SameLine(prev, b))
+                {
                     cur = new BoxD(Math.Min(cur.Value.L, b.L), Math.Min(cur.Value.T, b.T), Math.Max(cur.Value.R, b.R), Math.Max(cur.Value.B, b.B));
+                    curHidden |= t.Invisible[i];
+                }
                 else
                 {
-                    if (cur != null) groups.Add(cur.Value);
+                    if (cur != null) { groups.Add(cur.Value); hidden.Add(curHidden); }
                     cur = b;
+                    curHidden = t.Invisible[i];
                 }
                 prev = b;
             }
-            if (cur != null) groups.Add(cur.Value);
+            if (cur != null) { groups.Add(cur.Value); hidden.Add(curHidden); }
             var rects = new List<RectShape>();
-            foreach (var g in groups)
+            for (int k = 0; k < groups.Count; k++)
             {
-                var p = g.Inflate(padding);
+                var p = groups[k].Inflate(hidden[k] ? Math.Max(padding, InvisiblePaddingPt) : padding);
                 double l = Math.Max(0, p.L), tt = Math.Max(0, p.T), r = Math.Min(t.Width, p.R), b = Math.Min(t.Height, p.B);
                 if (r > l && b > tt) rects.Add(new RectShape(l, tt, r - l, b - tt));
             }

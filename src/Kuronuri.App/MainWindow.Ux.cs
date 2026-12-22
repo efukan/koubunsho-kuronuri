@@ -512,6 +512,8 @@ namespace Kuronuri.App
             if (incomplete > 0) searchStatus.Text += "\n" + SearchNotes.Incomplete(incomplete);
             if (result.Unlocated.Count > 0)
                 searchStatus.Text += "\n" + SearchNotes.Unlocated(result.Unlocated.Select(h => s.ViewOf(h.Page) + 1).ToList());
+            var hiddenNote = InvisibleText.Describe(s.InvisibleTextPages());
+            if (hiddenNote != null) searchStatus.Text += "\n" + hiddenNote;
             var annotated = s.AnnotatedPages();
             if (annotated.Count > 0)
                 searchStatus.Text += "\n注釈・フォームの入力欄に書かれた文字は検索の対象外です（" + Kuronuri.Core.Export.ExportPreflight.FormatPages(annotated) + " ページにあります）。目視で確認してください。";

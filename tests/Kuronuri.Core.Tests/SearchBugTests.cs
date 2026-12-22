@@ -191,6 +191,67 @@ namespace Kuronuri.Core.Tests
             Assert.True(TextSearch.IsCovered(hit, new[] { stroke }));
         }
 
+        private static bool[] HasInvisible(byte[] pdf) => Pdf.Run(() =>
+        {
+            using var doc = PdfDoc.FromBytes(pdf);
+            using var page = doc.LoadPage(0);
+            return new[] { InvisibleText.PageHas(page.Handle) };
+        });
+
+        [Fact]
+        public void PagesWithUnpaintedTextAreFoundAndPaintedWithAWiderMargin()
+        {
+            byte[] plain = JapanesePdf("山田太郎"), scanned = JapanesePdf("山田太郎", "3 Tr");
+            Assert.False(HasInvisible(plain)[0]);
+            Assert.True(HasInvisible(scanned)[0]);
+            // A page number painted on a scanned page does not hide the OCR text.
+            Assert.True(HasInvisible(JapanesePdf("山田太郎", "BT /F1 9 Tf 300 20 Td <0031> Tj ET BT 3 Tr"))[0]);
+
+            // Some OCR tools put the text inside a form.
+            Assert.True(HasInvisible(FormPdf("3 Tr"))[0]);
+            Assert.False(HasInvisible(FormPdf("0 Tr"))[0]);
+
+            var a = ReadPdf(plain);
+            var b = ReadPdf(scanned);
+            Assert.All(a.Invisible, Assert.False);
+            Assert.All(b.Invisible, Assert.True);
+            var ra = Assert.Single(Assert.Single(TextSearch.Find(a, "山田", new TextSearchOptions())).Rects);
+            var hit = Assert.Single(TextSearch.Find(b, "山田", new TextSearchOptions()));
+            var rb = Assert.Single(hit.Rects);
+            double extra = TextRects.InvisiblePaddingPt - TextRects.PaddingPt;
+            Assert.Equal(ra.W + 2 * extra, rb.W, 3);
+            Assert.Equal(ra.H + 2 * extra, rb.H, 3);
+            // A rectangle drawn just around the unpainted text leaves no room for the offset, so it is not "済".
+            Assert.False(TextSearch.IsCovered(hit, new[] { new RedactionItem(Guid.NewGuid(), 0, new Shape[] { ra }, null) }));
+            Assert.True(TextSearch.IsCovered(hit, new[] { TextSearch.ToItem(hit, null) }));
+        }
+
+        /// <summary>One page whose only content is a form XObject that shows text in the given render mode.</summary>
+        private static byte[] FormPdf(string renderMode)
+        {
+            var ms = new MemoryStream();
+            var w = new MiniPdfWriter(ms);
+            int catalog = w.Reserve(), pages = w.Reserve(), cont = w.Reserve(), pg = w.Reserve(), font = w.Reserve(), form = w.Reserve();
+            w.WriteObject(font, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+            w.WriteStream(form, "/Type /XObject /Subtype /Form /BBox [0 0 595 842] /Resources << /Font << /F1 " + font + " 0 R >> >>",
+                MiniPdfWriter.Latin1.GetBytes("BT " + renderMode + " /F1 20 Tf 72 700 Td (OCR text) Tj ET"));
+            w.WriteStream(cont, "", MiniPdfWriter.Latin1.GetBytes("/Fm0 Do"));
+            w.WriteObject(pg, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Fm0 " + form + " 0 R >> >> /Contents " + cont + " 0 R >>");
+            w.WriteObject(pages, "<< /Type /Pages /Count 1 /Kids [" + pg + " 0 R] >>");
+            w.WriteObject(catalog, "<< /Type /Catalog /Pages 2 0 R >>");
+            w.Finish(catalog);
+            return ms.ToArray();
+        }
+
+        [Fact]
+        public void TheNoticeNamesTheDisplayedPagesWithUnpaintedText()
+        {
+            var pages = InvisibleText.Pages(new[] { true, false, true, true }, b => b, b => b == 3);
+            Assert.Equal(new[] { 1, 3 }, pages);
+            Assert.Contains("1, 3 ページ", InvisibleText.Describe(pages));
+            Assert.Null(InvisibleText.Describe(new int[0]));
+        }
+
         [Fact]
         public void PostalPresetTakesSevenDigitsOnlyAfterThePostalMark()
         {

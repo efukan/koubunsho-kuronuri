@@ -545,6 +545,8 @@ namespace Kuronuri.App
                           "は開示用PDFには含まれません（ページの内容だけが入ります）。");
             var annotNote = loaded.DescribeAnnotations();
             if (annotNote != null) notes.Add(annotNote);
+            var hiddenNote = Kuronuri.Core.Text.InvisibleText.Describe(loaded.InvisibleTextPages());
+            if (hiddenNote != null) notes.Add(hiddenNote);
             // Opened with the hand (the default): say how to start redacting, until a drawing tool has been used (ARCHITECTURE §11.8).
             bool guide = _tool == Tool.Hand && !_drawToolUsed;
             const string GuideText = "いまは「てのひら」（表示を動かすだけ）です。黒塗りするには、上の「矩形」(R)・「文字」(T)・「手書き」(B) を選んでください。";
