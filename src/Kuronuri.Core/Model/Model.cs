@@ -59,6 +59,12 @@ namespace Kuronuri.Core.Model
         [DataMember(Name = "items", Order = 6)] public List<ItemDto> Items = new List<ItemDto>();
         [DataMember(Name = "layout", Order = 7, EmitDefaultValue = false)] public LayoutDto? Layout;
     }
+    /// <summary>Only what tells whose file it is and how new: read before the rest, whose shape a newer version may change.</summary>
+    [DataContract] public sealed class ProjectHeaderDto
+    {
+        [DataMember(Name = "app")] public string? App;
+        [DataMember(Name = "schema")] public int Schema;
+    }
     [DataContract] public sealed class OriginalDto
     {
         [DataMember(Name = "sha256", Order = 0)] public string Sha256 = "";
@@ -132,6 +138,27 @@ namespace Kuronuri.Core.Model
             {
                 new DataContractJsonSerializer(typeof(ProjectDto)).WriteObject(ms, dto);
                 return ms.ToArray();   // UTF-8
+            }
+        }
+
+        /// <summary>False when the data is not readable JSON or names no application. Never throws for bad input.</summary>
+        public static bool TryReadHeader(byte[] utf8, out string app, out int schema)
+        {
+            app = ""; schema = 0;
+            try
+            {
+                using (var ms = new MemoryStream(utf8))
+                {
+                    var h = (ProjectHeaderDto?)new DataContractJsonSerializer(typeof(ProjectHeaderDto)).ReadObject(ms);
+                    if (h == null || string.IsNullOrEmpty(h.App)) return false;
+                    app = h.App!; schema = h.Schema;
+                    return true;
+                }
+            }
+            catch (Exception e) when (e is System.Runtime.Serialization.SerializationException || e is System.Xml.XmlException ||
+                                      e is FormatException || e is InvalidCastException || e is OverflowException || e is ArgumentException)
+            {
+                return false;
             }
         }
 

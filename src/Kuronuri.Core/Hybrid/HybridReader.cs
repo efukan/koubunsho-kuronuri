@@ -43,20 +43,16 @@ namespace Kuronuri.Core.Hybrid
             }
         }
 
-        /// <summary>True when the document has any attachment with one of the two review-file names (cheap check, no data read).</summary>
-        public static bool HasReviewAttachments(PdfDoc doc)
+        /// <summary>The project JSON attachment, or null when the document has none (it is then not a review file).</summary>
+        public static byte[]? ReadProject(PdfDoc doc)
         {
-            bool o = false, j = false;
             int n = N.FPDFDoc_GetAttachmentCount(doc.Handle);
             for (int i = 0; i < n; i++)
             {
                 IntPtr att = N.FPDFDoc_GetAttachment(doc.Handle, i);
-                if (att == IntPtr.Zero) continue;
-                string name = Name(att);
-                o |= name == HybridWriter.OriginalName;
-                j |= name == HybridWriter.ProjectName;
+                if (att != IntPtr.Zero && Name(att) == HybridWriter.ProjectName) return Data(att);
             }
-            return o && j;
+            return null;
         }
 
         private static string Name(IntPtr att)

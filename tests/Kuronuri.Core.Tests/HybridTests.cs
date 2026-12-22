@@ -231,6 +231,48 @@ namespace Kuronuri.Core.Tests
             Assert.Null(Pdf.Run(() => { using var doc = PdfDoc.FromBytes(hyb); return ReviewFile.TryLoad(doc); }));
         }
 
+        private ReviewContent? LoadWithJson(string json)
+        {
+            byte[] hyb = Pdf.Run(() => HybridWriter.Build(D.Td.Bytes, Encoding.UTF8.GetBytes(json), D.Items, new HybridOptions { DrawText = false }));
+            return Pdf.Run(() => { using var doc = PdfDoc.FromBytes(hyb); return ReviewFile.TryLoad(doc); });
+        }
+
+        [Theory]
+        [InlineData("{\"app\":\"kuronuri\",\"schema\":3}")]
+        [InlineData("{\"app\":\"kuronuri\",\"schema\":3,\"items\":\"a shape this version does not know\"}")]
+        public void ReviewFileFromANewerVersionIsNotOpenedAsAnOriginal(string json) =>
+            Assert.Throws<ReviewFileNewerException>(() => LoadWithJson(json));
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("{")]
+        [InlineData("not json")]
+        [InlineData("{}")]
+        [InlineData("[1]")]
+        [InlineData("{\"app\":\"kuronuri\"}")]
+        [InlineData("{\"app\":\"kuronuri\",\"schema\":2}")]
+        [InlineData("{\"app\":\"kuronuri\",\"schema\":2,\"items\":5}")]
+        public void DamagedReviewFileIsNotOpenedAsAnOriginal(string json) =>
+            Assert.Throws<ReviewFileCorruptException>(() => LoadWithJson(json));
+
+        [Fact]
+        public void ProjectAttachmentWithoutTheOriginalIsDamaged()
+        {
+            byte[] hyb = Pdf.Run(() =>
+            {
+                using var doc = PdfDoc.FromBytes(D.Td.Bytes);
+                IntPtr att = PdfiumNative.FPDFDoc_AddAttachment(doc.Handle, HybridWriter.ProjectName);
+                byte[] json = Encoding.UTF8.GetBytes("{\"app\":\"kuronuri\",\"schema\":2}");
+                var h = System.Runtime.InteropServices.GCHandle.Alloc(json, System.Runtime.InteropServices.GCHandleType.Pinned);
+                try { Assert.True(PdfiumNative.FPDFAttachment_SetFile(att, doc.Handle, h.AddrOfPinnedObject(), (uint)json.Length)); }
+                finally { h.Free(); }
+                using var ms = new MemoryStream();
+                doc.SaveTo(ms, PdfiumNative.FPDF_NO_INCREMENTAL);
+                return ms.ToArray();
+            });
+            Assert.Throws<ReviewFileCorruptException>(() => Pdf.Run(() => { using var doc = PdfDoc.FromBytes(hyb); return ReviewFile.TryLoad(doc); }));
+        }
+
         [Fact]
         public void SaveRefusesTheOriginalPathAndOverwritesAReviewThroughPart()
         {

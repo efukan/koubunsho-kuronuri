@@ -179,7 +179,7 @@ public sealed record RedactionProject(OriginalInfo Original, IReadOnlyList<PageI
 - 図形は `t`（`rect` / `stroke`）で判別する1つの DTO。使わないフィールドは `EmitDefaultValue = false` で出力しない。
 - `style` は `black` / `whiteBorder`。`reason` は未設定なら `null`。`pts` は x, y の交互配列。
 - double は往復で完全一致する。日本語はそのまま UTF-8 で出る。`/` は `\/` と出力されるが正しい JSON。
-- 読込時に `app` が `kuronuri` でない、または `schema` が未知なら開かない（現在は 1 と 2 を読む。書くのは 2。§4.4）。
+- 読込時に `app` が `kuronuri` でない、または `schema` が未知なら、確認用PDFとしては読まない（現在は 1 と 2 を読む。書くのは 2。§4.4）。その時に「原本」として開くか、開かないかは §9.2。
 
 ### 4.2 手書きの自動グループ化
 
@@ -204,7 +204,7 @@ public sealed record PageLayout(IReadOnlyList<int> Order, IReadOnlyList<int> Rot
 - 黒塗り箇所の `PageIndex` は原本のページ番号のまま。並べ替え・回転しても箇所は書き換えない。
 - **除外**したページは開示用PDF・「黒塗りした状態で印刷」に入れない。確認用PDFには残し、「開示用PDFに含めません」と赤字で示す。全ページを除外した状態では開示用PDFを作らない。
 - 画面・ページ一覧・箇所リスト・番号付け（表示順）・確認用PDF・開示用PDF・印刷は、すべてこの順番と回転で並べる。表示順は「見た目の順のページ番号、見た目座標での上、左」。
-- JSON（§4.1）は `schema` を **2** に上げ、`"layout": {"order":[…], "rot":[…], "excluded":[…]}` を持つ。schema 1 は「並べ替え・回転・除外なし」として読む。古いアプリが schema 2 を開かないのは意図どおり（除外を無視して開示用PDFを作られるのを防ぐ）。
+- JSON（§4.1）は `schema` を **2** に上げ、`"layout": {"order":[…], "rot":[…], "excluded":[…]}` を持つ。schema 1 は「並べ替え・回転・除外なし」として読む。古いアプリが schema 2 を開かないのは意図どおり（除外を無視して開示用PDFを作られるのを防ぐ）。「開かない」は「原本としても開かない」こと（§9.2）。ただし 0.9.5 以前は、読めない確認用PDFを原本として開くので、`schema` を次に上げる時は、この修正を含む版が行き渡ってからにする。
 
 ## 5. Undo / Redo
 
@@ -316,10 +316,13 @@ xref / trailer << /Size 3N+3 /Root 1 0 R >> / startxref / %%EOF
 
 ### 9.2 読み込み（`HybridReader.TryRead`）
 
-1. `FPDFDoc_GetAttachmentCount` / `FPDFAttachment_GetName` / `FPDFAttachment_GetFile` で添付を調べる。上記2つの名前がそろい、JSON の `app` と `schema` が正しければ確認用PDFとみなす。
-2. `original.pdf` の長さと SHA-256 を JSON と照合する。不一致なら「破損」として開かない。
-3. 取り出した原本を PDFium で開き、JSON から箇所を復元する。視覚層は使わない。
-4. 条件に合わないPDFは「新しい原本」として開く。
+1. `FPDFDoc_GetAttachmentCount` / `FPDFAttachment_GetName` / `FPDFAttachment_GetFile` で添付を調べる。`kuronuri-project.json` が無ければ「新しい原本」として開く。
+2. JSON の `app` と `schema` だけを先に読む（`ProjectJson.TryReadHeader`。新しい版で他の項目の形が変わっていても読めるように）。JSON が正しく読めて `app` が `kuronuri` 以外の文字列なら、ほかのソフトの同じ名前の添付なので「新しい原本」として開く。
+3. それ以外は確認用PDFとみなし、**読めなくても原本としては開かない**（確認用PDFを原本にすると、赤の下の文字が読めるまま開示用PDFに入る）。
+   - `schema` が新しい → 「新しい版で保存された確認用PDFです」と知らせて開かない。
+   - JSON が壊れている・`app` が無い・`original.pdf` が無い・中身が不正 → 「破損」として開かない。
+4. `original.pdf` の長さと SHA-256 を JSON と照合する。不一致なら「破損」として開かない。
+5. 取り出した原本を PDFium で開き、JSON から箇所を復元する。視覚層は使わない。
 
 ### 9.3 保存
 
@@ -600,6 +603,7 @@ LGWAN 端末には 1366×768 や、1920×1080 を 125〜150% で使う端末が�
 | 原本が 300MB 超 | 確認用保存の前に、メモリ使用量とサイズが約2倍になることを警告 |
 | 原本が 4GB 以上 | 非対応（`FPDF_FILEACCESS` の長さが 32bit のため） |
 | 確認用PDFが他ソフトで編集された | 添付と JSON が無事でハッシュが一致すれば開く |
+| 確認用PDFが読めない（新しい版で保存・破損） | 原本としても開かず、理由を表示する（§9.2） |
 
 ## 15. テスト戦略
 

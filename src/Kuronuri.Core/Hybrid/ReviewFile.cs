@@ -17,7 +17,13 @@ namespace Kuronuri.Core.Hybrid
         public long FileBytes;
     }
 
-    /// <summary>A file looks like a review PDF but its embedded original does not match the recorded hash / length.</summary>
+    /// <summary>A review PDF saved by a newer version of the application (a schema this one does not know).</summary>
+    public sealed class ReviewFileNewerException : Exception
+    {
+        public ReviewFileNewerException() : base("review file is from a newer version") { }
+    }
+
+    /// <summary>A review PDF that cannot be read: damaged data, or an embedded original that does not match the record.</summary>
     public sealed class ReviewFileCorruptException : Exception
     {
         public ReviewFileCorruptException() : base("review file is damaged") { }
@@ -133,21 +139,30 @@ namespace Kuronuri.Core.Hybrid
 
         /// <summary>
         /// Reads a review PDF from an opened document. Returns null when the document is not a review PDF (it is then
-        /// opened as a new original). Throws <see cref="ReviewFileCorruptException"/> when it is one but the embedded
-        /// original does not match the recorded hash / length.
+        /// opened as a new original): no project attachment, or one that reads fine and belongs to another application.
+        /// A review PDF that cannot be read is never opened as an original, because its red overlays do not hide
+        /// anything: it throws <see cref="ReviewFileNewerException"/> or <see cref="ReviewFileCorruptException"/>.
         /// </summary>
         public static ReviewContent? TryLoad(PdfDoc doc)
         {
-            if (!HybridReader.HasReviewAttachments(doc)) return null;
-            if (!HybridReader.TryRead(doc, out var original, out var json)) return null;
+            byte[]? json = HybridReader.ReadProject(doc);
+            if (json == null) return null;
+            byte[]? original = null;
             bool transferred = false;
             try
             {
+                if (!ProjectJson.TryReadHeader(json, out string app, out int schema)) throw new ReviewFileCorruptException();
+                if (app != "kuronuri") return null;
+                if (schema > ProjectJson.CurrentSchema) throw new ReviewFileNewerException();
+                if (!HybridReader.TryRead(doc, out original, out var again)) throw new ReviewFileCorruptException();
+                Array.Clear(again!, 0, again!.Length);
+
                 RedactionProject project;
-                try { project = ProjectJson.Deserialize(json!); }
-                catch (Exception e) when (e is InvalidDataException || e is System.Runtime.Serialization.SerializationException || e is FormatException)
+                try { project = ProjectJson.Deserialize(json); }
+                catch (Exception e) when (e is InvalidDataException || e is System.Runtime.Serialization.SerializationException ||
+                                          e is System.Xml.XmlException || e is FormatException || e is ArgumentException)
                 {
-                    return null;   // someone else's attachments with the same names: treat the file as an original
+                    throw new ReviewFileCorruptException();
                 }
                 if (original!.LongLength != project.Original.Length || Sha256Hex(original) != project.Original.Sha256)
                     throw new ReviewFileCorruptException();
@@ -162,7 +177,7 @@ namespace Kuronuri.Core.Hybrid
             }
             finally
             {
-                if (json != null) Array.Clear(json, 0, json.Length);
+                Array.Clear(json, 0, json.Length);
                 if (!transferred && original != null) Array.Clear(original, 0, original.Length);
             }
         }

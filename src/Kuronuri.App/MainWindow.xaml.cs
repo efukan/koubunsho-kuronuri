@@ -511,7 +511,8 @@ namespace Kuronuri.App
                 loaded = RunWithProgress("開いています…", null, token => _worker.Run(() => DocumentSession.Load(_worker, path, _settings.Style), token));
             }
             catch (PdfLoadException ex) { Error(PdfLoadException.Describe(ex.Kind)); return; }
-            catch (ReviewFileCorruptException) { Error("確認用PDFを開けませんでした。中に埋め込まれた原本が保存時の記録と一致しません（ファイルが壊れているか、書き換えられています）。\n\n別の確認用PDF、または元の原本PDFを開いてください。"); return; }
+            catch (ReviewFileNewerException) { Error("この確認用PDFは、新しい版の公文書くろぬりで保存されています。お使いの版（" + AppInfo.Version + "）では開けません。\n\n新しい版で開いてください。"); return; }
+            catch (ReviewFileCorruptException) { Error("確認用PDFを開けませんでした。中の記録が読めないか、埋め込まれた原本が保存時の記録と一致しません（ファイルが壊れているか、書き換えられています）。\n\n別の確認用PDF、または元の原本PDFを開いてください。"); return; }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { Error("ファイルを開けませんでした。別のアプリで開いていないか、読み取りできる場所にあるか確認してください。"); return; }
             catch (Exception ex) when (Recoverable(ex)) { UnexpectedError("PDFを開けませんでした", ex); return; }
             if (loaded == null) return;
