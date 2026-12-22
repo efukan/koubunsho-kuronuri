@@ -797,6 +797,8 @@ namespace Kuronuri.App
             var s = _session;
             if (_syncing || s == null || !freeTextEdit.IsEnabled) return;
             string text = freeTextEdit.Text.Trim();
+            // Items with different texts show an empty box (UpdateReasonEditor): that is not a text to give to all of them.
+            if (text.Length == 0 && s.SelectedItems.Select(i => i.Reason?.FreeText ?? "").Distinct().Count() > 1) return;
             var parts = new List<EditCommand>();
             foreach (var item in s.SelectedItems)
             {
