@@ -407,6 +407,7 @@ namespace Kuronuri.App
                 case Key.Escape:
                     rightCanvas.CancelDrag();
                     _session?.Grouper.Close();
+                    if (key == Key.Escape) ClearPartialMark();
                     if (key == Key.Escape && _session?.SelectedIds.Count > 0) _session.Select(new Guid[0]);   // Esc also drops the selection
                     break;
                 default: return;
@@ -585,6 +586,7 @@ namespace Kuronuri.App
             _syncing = false;
 
             ClearSearch();
+            _partialMark = null; _partialFrom = null;
             startScreen.Visibility = Visibility.Collapsed;
             infoBar.Hide();
             _view.SetViewport(rightCanvas.ActualWidth, rightCanvas.ActualHeight);
@@ -606,6 +608,7 @@ namespace Kuronuri.App
 
         private void ItemsChangedCore()
         {
+            _partialMark = null;   // the spot may have been fixed
             RebuildList();
             UpdateThumbBadges();
             RefreshSearchCoverage();
@@ -970,12 +973,20 @@ namespace Kuronuri.App
             string? saveLabel = !s.IsModified && s.ReviewPath != null ? null
                 : s.ReviewPath != null ? "作業内容を確認用PDF（" + Path.GetFileName(s.ReviewPath) + "）にも保存する"
                 : "作業内容を確認用PDFにも保存する（作成の後に保存先を選びます）";
-            var check = new ExportConfirmWindow(ExportPreflight.Build(s.Items.Items.ToList(), s.Layout), s.Style, _settings.ExportDpi, _settings.JpegQuality, saveLabel) { Owner = this };
+            var (cancelled, partial) = CheckPartialPaint(s);
+            if (cancelled) return;
+            var check = new ExportConfirmWindow(ExportPreflight.Build(s.Items.Items.ToList(), s.Layout, partial), s.Style, _settings.ExportDpi, _settings.JpegQuality, saveLabel) { Owner = this };
             check.ShowDialog();
             if (check.Choice == ExportConfirmChoice.ReviewUnset)
             {
                 s.Select(new Guid[0]);   // from the first unset item
                 JumpUnset(+1);
+                return;
+            }
+            if (check.Choice == ExportConfirmChoice.ReviewPartial)
+            {
+                _partialFrom = null;   // from the first spot
+                JumpPartial(+1);
                 return;
             }
             if (check.Choice != ExportConfirmChoice.Create) return;

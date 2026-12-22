@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using Kuronuri.Core.Model;
+using Kuronuri.Core.Text;
 
 namespace Kuronuri.Core.Export
 {
@@ -12,8 +13,10 @@ namespace Kuronuri.Core.Export
     /// </summary>
     public sealed class ExportPreflight
     {
-        private ExportPreflight(int total, int included, IReadOnlyList<int> excluded, int items, int unset, IReadOnlyList<int> unsetPages)
+        private ExportPreflight(int total, int included, IReadOnlyList<int> excluded, int items, int unset, IReadOnlyList<int> unsetPages,
+            PartialPaintReport? partial)
         {
+            Partial = partial;
             TotalPages = total; IncludedPages = included; ExcludedPages = excluded;
             ItemCount = items; UnsetCount = unset; UnsetPages = unsetPages;
         }
@@ -30,10 +33,14 @@ namespace Kuronuri.Core.Export
         /// <summary>Pages that have an item without a reason, ascending.</summary>
         public IReadOnlyList<int> UnsetPages { get; }
 
-        public bool CanExport => IncludedPages > 0;
-        public bool HasWarnings => ItemCount == 0 || UnsetCount > 0 || ExcludedPages.Count > 0;
+        /// <summary>Characters painted only in part; null when the check could not be made.</summary>
+        public PartialPaintReport? Partial { get; }
+        public int PartialCount => Partial?.Spots.Count ?? 0;
 
-        public static ExportPreflight Build(IReadOnlyList<RedactionItem> items, PageLayout layout)
+        public bool CanExport => IncludedPages > 0;
+        public bool HasWarnings => ItemCount == 0 || UnsetCount > 0 || ExcludedPages.Count > 0 || PartialCount > 0;
+
+        public static ExportPreflight Build(IReadOnlyList<RedactionItem> items, PageLayout layout, PartialPaintReport? partial = null)
         {
             if (items == null) throw new ArgumentNullException(nameof(items));
             if (layout == null) throw new ArgumentNullException(nameof(layout));
@@ -42,7 +49,7 @@ namespace Kuronuri.Core.Export
                 if (layout.IsExcluded(layout.BaseOf(v))) excluded.Add(v + 1);
             var unset = items.Where(i => i.Reason == null).ToList();
             var unsetPages = unset.Select(i => layout.ViewOf(i.PageIndex) + 1).Distinct().OrderBy(p => p).ToList();
-            return new ExportPreflight(layout.Count, layout.IncludedCount, excluded, items.Count, unset.Count, unsetPages);
+            return new ExportPreflight(layout.Count, layout.IncludedCount, excluded, items.Count, unset.Count, unsetPages, partial);
         }
 
         /// <summary>

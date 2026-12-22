@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using Kuronuri.Core.Export;
 using Kuronuri.Core.Pdfium;
 using Kuronuri.Core.Text;
@@ -16,10 +15,6 @@ namespace Kuronuri.Core.Tests
     /// </summary>
     public class CharBoxTests
     {
-        [DllImport("pdfium")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool FPDFText_GetCharBox(IntPtr textPage, int index, out double left, out double right, out double bottom, out double top);
-
         private const double PageHeight = 842;
 
         [Theory]
@@ -40,7 +35,7 @@ namespace Kuronuri.Core.Tests
                 {
                     for (int i = 0; i < text.Count; i++)
                     {
-                        Assert.True(FPDFText_GetCharBox(tp, i, out double l, out double r, out double b, out double t));
+                        Assert.True(PdfiumNative.FPDFText_GetCharBox(tp, i, out double l, out double r, out double b, out double t));
                         const double e = 0.01;
                         Assert.True(rects.Any(x => x.X <= l + e && x.X + x.W >= r - e && x.Y <= PageHeight - t + e && x.Y + x.H >= PageHeight - b - e),
                             "glyph " + i + " sticks out");

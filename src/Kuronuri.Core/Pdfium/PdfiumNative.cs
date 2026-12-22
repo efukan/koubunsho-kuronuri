@@ -83,6 +83,8 @@ namespace Kuronuri.Core.Pdfium
         [DllImport(Dll)] public static extern IntPtr FPDFText_GetTextObject(IntPtr textPage, int index);
         [DllImport(Dll)] public static extern int FPDFTextObj_GetTextRenderMode(IntPtr textObject);
         [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFText_GetLooseCharBox(IntPtr textPage, int index, out FS_RECTF rect);
+        /// <summary>The box of the glyph itself (user space).</summary>
+        [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFText_GetCharBox(IntPtr textPage, int index, out double left, out double right, out double bottom, out double top);
         [DllImport(Dll)] public static extern int FPDFPage_GetAnnotCount(IntPtr page);
         [DllImport(Dll)] public static extern IntPtr FPDFPage_GetAnnot(IntPtr page, int index);
         [DllImport(Dll)] public static extern void FPDFPage_CloseAnnot(IntPtr annot);

@@ -40,6 +40,9 @@ namespace Kuronuri.App
         /// <summary>Rectangles of the search hit being looked at on an original page (highlight only, not redactions).</summary>
         IReadOnlyList<RectShape> SearchHighlightFor(int basePage);
 
+        /// <summary>The half-painted characters being looked at on an original page (ARCHITECTURE §11.8).</summary>
+        BoxD? PartialMarkFor(int basePage);
+
         /// <summary>Opens the item context menu for the current selection.</summary>
         void ShowItemMenu(PageCanvas source);
     }
@@ -389,6 +392,10 @@ namespace Kuronuri.App
             foreach (var r in Host.SearchHighlightFor(page))
                 dc.DrawRectangle(SearchFill, new Pen(SearchBorder, 2 / k), new Rect(r.X, r.Y, r.W, r.H).Inflated(1 / k));
 
+            // Characters painted only in part, being looked at (a red frame around the glyphs).
+            if (Host.PartialMarkFor(page) is BoxD mark)
+                dc.DrawRectangle(null, new Pen(EraseEdge, 2 / k), new Rect(mark.L, mark.T, mark.W, mark.H).Inflated(3 / k));
+
             // Delete-shape tool: the shape a click would remove (ARCHITECTURE §11.2).
             if (Host.Tool == Tool.Eraser && _hoverItem is Guid hid)
             {
@@ -403,7 +410,15 @@ namespace Kuronuri.App
             if (dragPage) DrawPreviews(dc, k);   // the drag in progress
             dc.Pop();   // base -> view
             // Upright, in view coordinates. Hidden while peeking (Q): they sit on the top-left of the box, over the text being checked.
-            if (!v.Peek) foreach (var b in badges) DrawBadge(dc, b.Number, b.Code, b.Box.L, b.Box.T, k, b.Warn);
+            // A badge that would lie over the half-painted characters being looked at is left out.
+            Rect? clear = null;
+            if (Host.PartialMarkFor(page) is BoxD looked)
+            {
+                var m = ShapeOps.Box(Kuronuri.Core.Geometry.CoordMap.ToView(Rot, BaseW, BaseH,
+                    new RedactionItem(Guid.Empty, page, new Shape[] { new RectShape(looked.L, looked.T, looked.W, looked.H) }, null)));
+                clear = new Rect(m.L, m.T, Math.Max(0, m.W), Math.Max(0, m.H)).Inflated(3 / k);
+            }
+            if (!v.Peek) foreach (var b in badges) DrawBadge(dc, b.Number, b.Code, b.Box.L, b.Box.T, k, b.Warn, clear);
             dc.Pop();   // scale / offset
         }
 
@@ -478,7 +493,7 @@ namespace Kuronuri.App
         /// Item label (ARCHITECTURE §11.2): the number ("No.1", blue, or orange while the reason is unset) and the reason code
         /// ("3号", blue on white) as two separate segments, so that "1" and "3号" are not read together as "13号".
         /// </summary>
-        private void DrawBadge(DrawingContext dc, string number, string? code, double x, double y, double k, bool warn)
+        private void DrawBadge(DrawingContext dc, string number, string? code, double x, double y, double k, bool warn, Rect? keepClear)
         {
             var culture = CultureInfo.GetCultureInfo("ja-JP");
             double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
@@ -487,6 +502,7 @@ namespace Kuronuri.App
             double padX = 3 / k, padY = 2 / k, h = num.Height + 2 * padY;
             var left = new Rect(x, y - h, num.Width + 2 * padX, h);
             if (left.Y < 0) left.Y = y;
+            if (keepClear is Rect clear && clear.IntersectsWith(new Rect(left.X, left.Y, left.Width + (cod == null ? 0 : cod.Width + 2 * padX), h))) return;
             dc.DrawRectangle(warn ? BadgeWarn : BadgeBack, null, left);
             dc.DrawText(num, new Point(left.X + padX, left.Y + padY));
             if (cod == null) return;

@@ -38,6 +38,8 @@ namespace Kuronuri.App
         public static readonly RoutedUICommand Settings = C("設定", "Settings");
         public static readonly RoutedUICommand NextUnset = C("次の未設定", "NextUnset", new KeyGesture(Key.F8));
         public static readonly RoutedUICommand PrevUnset = C("前の未設定", "PrevUnset", new KeyGesture(Key.F8, ModifierKeys.Shift));
+        public static readonly RoutedUICommand NextPartial = C("次の塗り半端", "NextPartial", new KeyGesture(Key.F9));
+        public static readonly RoutedUICommand PrevPartial = C("前の塗り半端", "PrevPartial", new KeyGesture(Key.F9, ModifierKeys.Shift));
         public static readonly RoutedUICommand Find = C("検索", "Find", new KeyGesture(Key.F, ModifierKeys.Control));
         public static readonly RoutedUICommand Help = C("使い方", "Help", new KeyGesture(Key.F1));
         public static readonly RoutedUICommand RotateRight = C("右に90°回転", "RotateRight", new KeyGesture(Key.R, ModifierKeys.Control));

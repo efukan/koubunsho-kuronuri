@@ -14,9 +14,10 @@ namespace Kuronuri.Core.Text
     /// </summary>
     public sealed class PageText
     {
-        private PageText(int pageIndex, double width, double height, string[] chars, BoxD[] boxes, bool[]? invisible = null)
+        private PageText(int pageIndex, double width, double height, string[] chars, BoxD[] boxes, bool[]? invisible = null, BoxD[]? glyphBoxes = null)
         {
             PageIndex = pageIndex; Width = width; Height = height; Chars = chars; Boxes = boxes;
+            GlyphBoxes = glyphBoxes ?? boxes;
             Invisible = invisible ?? new bool[chars.Length];
         }
 
@@ -29,6 +30,10 @@ namespace Kuronuri.Core.Text
 
         /// <summary>Loose box of each character; an empty box (W or H &lt;= 0) for generated spaces / line breaks.</summary>
         public IReadOnlyList<BoxD> Boxes { get; }
+
+        /// <summary>Box of the glyph itself (tight), empty as <see cref="Boxes"/> is. Only the check for half-painted
+        /// characters uses it (§11.8); rectangles are made from the loose boxes.</summary>
+        public IReadOnlyList<BoxD> GlyphBoxes { get; }
 
         /// <summary>Whether each character is not painted (OCR text over a scanned image): its box may be off.</summary>
         public IReadOnlyList<bool> Invisible { get; }
@@ -51,6 +56,7 @@ namespace Kuronuri.Core.Text
                     var chars = new List<string>(n);
                     var boxes = new List<BoxD>(n);
                     var invisible = new List<bool>(n);
+                    var glyphs = new List<BoxD>(n);
                     for (int i = 0; i < n; i++)
                     {
                         uint code = N.FPDFText_GetUnicode(tp, i);
@@ -66,6 +72,7 @@ namespace Kuronuri.Core.Text
                                 BoxD nextBox = ReadCharBox(tp, i + 1, g);
                                 chars.Add(new string(new[] { (char)code, (char)next }));
                                 boxes.Add(UnionBoxes(box, nextBox));
+                                glyphs.Add(UnionBoxes(ReadGlyphBox(tp, i, g), ReadGlyphBox(tp, i + 1, g)));
                                 i++;
                                 continue;
                             }
@@ -77,8 +84,9 @@ namespace Kuronuri.Core.Text
                             : "";
                         chars.Add(ch);
                         boxes.Add(box);
+                        glyphs.Add(ReadGlyphBox(tp, i, g));
                     }
-                    return new PageText(pageIndex, g.Wd, g.Hd, chars.ToArray(), boxes.ToArray(), invisible.ToArray());
+                    return new PageText(pageIndex, g.Wd, g.Hd, chars.ToArray(), boxes.ToArray(), invisible.ToArray(), glyphs.ToArray());
                 }
                 finally { N.FPDFText_ClosePage(tp); }
             }
@@ -88,9 +96,21 @@ namespace Kuronuri.Core.Text
         {
             if (N.FPDFText_IsGenerated(tp, index) == 1) return default;
             if (!N.FPDFText_GetLooseCharBox(tp, index, out var r)) return default;
+            return ToDisplay(g, r.Left, r.Top, r.Right, r.Bottom);
+        }
+
+        private static BoxD ReadGlyphBox(IntPtr tp, int index, PageGeometry g)
+        {
+            if (N.FPDFText_IsGenerated(tp, index) == 1) return default;
+            if (!N.FPDFText_GetCharBox(tp, index, out double left, out double right, out double bottom, out double top)) return default;
+            return ToDisplay(g, left, top, right, bottom);
+        }
+
+        private static BoxD ToDisplay(PageGeometry g, double left, double top, double right, double bottom)
+        {
             // User space -> display space through CoordMap (the only place that knows /Rotate).
-            CoordMap.UserToDisplay(g, r.Left, r.Top, out double ax, out double ay);
-            CoordMap.UserToDisplay(g, r.Right, r.Bottom, out double bx, out double by);
+            CoordMap.UserToDisplay(g, left, top, out double ax, out double ay);
+            CoordMap.UserToDisplay(g, right, bottom, out double bx, out double by);
             var b = new BoxD(Math.Min(ax, bx), Math.Min(ay, by), Math.Max(ax, bx), Math.Max(ay, by));
             return HasBox(b) ? b : default;
         }
@@ -103,8 +123,9 @@ namespace Kuronuri.Core.Text
         }
 
         /// <summary>For tests: a page text built from explicit characters and boxes.</summary>
-        public static PageText Create(int pageIndex, double width, double height, string[] chars, BoxD[] boxes, bool[]? invisible = null) =>
-            new PageText(pageIndex, width, height, chars, boxes, invisible);
+        public static PageText Create(int pageIndex, double width, double height, string[] chars, BoxD[] boxes, bool[]? invisible = null,
+            BoxD[]? glyphBoxes = null) =>
+            new PageText(pageIndex, width, height, chars, boxes, invisible, glyphBoxes);
 
         /// <summary>Index of the character under p (box grown by tolerance); the nearest centre wins. -1 when none.</summary>
         public int HitChar(Point2 p, double tolerance)

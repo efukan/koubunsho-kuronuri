@@ -28,6 +28,8 @@
     <CommandBinding Command="local:Cmd.Settings" Executed="Settings_Executed" />
     <CommandBinding Command="local:Cmd.NextUnset" Executed="NextUnset_Executed" CanExecute="HasDoc_CanExecute" />
     <CommandBinding Command="local:Cmd.PrevUnset" Executed="PrevUnset_Executed" CanExecute="HasDoc_CanExecute" />
+    <CommandBinding Command="local:Cmd.NextPartial" Executed="NextPartial_Executed" CanExecute="HasDoc_CanExecute" />
+    <CommandBinding Command="local:Cmd.PrevPartial" Executed="PrevPartial_Executed" CanExecute="HasDoc_CanExecute" />
     <CommandBinding Command="local:Cmd.Find" Executed="Find_Executed" CanExecute="HasDoc_CanExecute" />
     <CommandBinding Command="local:Cmd.Help" Executed="Help_Executed" />
     <CommandBinding Command="local:Cmd.RotateRight" Executed="RotateRight_Executed" CanExecute="PageCmd_CanExecute" />
@@ -60,6 +62,8 @@
     <KeyBinding Command="local:Cmd.TogglePanes" Gesture="F6" />
     <KeyBinding Command="local:Cmd.NextUnset" Gesture="F8" />
     <KeyBinding Command="local:Cmd.PrevUnset" Gesture="Shift+F8" />
+    <KeyBinding Command="local:Cmd.NextPartial" Gesture="F9" />
+    <KeyBinding Command="local:Cmd.PrevPartial" Gesture="Shift+F9" />
     <KeyBinding Command="local:Cmd.Find" Gesture="Ctrl+F" />
     <KeyBinding Command="local:Cmd.Help" Gesture="F1" />
     <KeyBinding Command="local:Cmd.RotateRight" Gesture="Ctrl+R" />
